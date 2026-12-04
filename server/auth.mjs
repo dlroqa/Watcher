@@ -1,13 +1,14 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import argon2 from 'argon2';
 const scrypt=promisify(scryptCb);
 export async function hashPassword(password){
  if(typeof password!=='string'||password.length<12||password.length>256) throw new Error('Password must be 12–256 characters');
- const salt=randomBytes(16); const key=await scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
- return 'scrypt:'+salt.toString('hex')+':'+key.toString('hex');
+ return argon2.hash(password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
 }
 export async function verifyPassword(password,stored){
  if(typeof password!=='string'||password.length>256||typeof stored!=='string')return false;
+ if(stored.startsWith('$argon2id$')) {try{return await argon2.verify(stored,password);}catch{return false;}}
  const [kind,salt,hash]=stored.split(':');
  if(kind!=='scrypt'||! /^[a-f0-9]{32}$/.test(salt)||! /^[a-f0-9]{128}$/.test(hash))return false;
  const key=await scrypt(password,Buffer.from(salt,'hex'),64,{N:32768,r:8,p:1,maxmem:64*1024*1024});

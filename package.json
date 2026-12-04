@@ -13,6 +13,7 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
+    "argon2": "^0.45.2",
     "fastify": "^5.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

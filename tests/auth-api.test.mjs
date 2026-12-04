@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {openDatabase} from '../server/database.mjs';
 import {createUser} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
+import {scryptSync} from 'node:crypto';
 
 test('authentication API creates, validates and revokes a session',async()=>{
   const db=openDatabase(':memory:');
@@ -27,6 +28,22 @@ test('authentication API creates, validates and revokes a session',async()=>{
     response=await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie:header}});
     assert.equal(response.statusCode,401);
   } finally { await app.close(); }
+});
+
+test('legacy scrypt account upgrades only after successful authentication',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try {
+    const user=await createUser(db,'legacy','legacy-password-long');
+    const salt=Buffer.alloc(16,7),key=scryptSync('legacy-password-long',salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024});
+    const legacy=`scrypt:${salt.toString('hex')}:${key.toString('hex')}`;
+    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(legacy,user.id);
+    const headers={'x-watcher-request':'1'};
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'legacy',password:'incorrect'}})).statusCode,401);
+    assert.equal(db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id).password_hash,legacy);
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'legacy',password:'legacy-password-long'}})).statusCode,200);
+    assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id).password_hash.startsWith('$argon2id$'));
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'legacy',password:'legacy-password-long'}})).statusCode,200);
+  } finally {await app.close();}
 });
 
 test('login throttling and password change revoke all sessions',async()=>{

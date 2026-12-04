@@ -22,7 +22,7 @@ function cookie(value,maxAge) {
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
   const loginAttempts=new Map();
-  const dummyHash=`scrypt:${'00'.repeat(16)}:${'00'.repeat(64)}`;
+  const dummyHash=hashPassword(randomUUID());
   app.get('/',async(_request,reply)=>{
     try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
     catch(error){if(error.code==='ENOENT') return reply.code(503).send({error:'Web interface has not been built'});throw error;}
@@ -45,8 +45,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const {username,password}=request.body||{};
     if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
     const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
-    const valid=await verifyPassword(password,user?.password_hash||dummyHash);
+    const valid=await verifyPassword(password,user?.password_hash||await dummyHash);
     if(!user||user.suspended||!valid||!db.prepare('SELECT id FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
+    if(user.password_hash.startsWith('scrypt:')) {
+      const upgraded=await hashPassword(password);
+      const result=db.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND suspended=0').run(upgraded,user.id,user.password_hash);
+      if(!result.changes) return reply.code(409).send({error:'Account changed; try again'});
+    }
     const token=issueSession(db,user.id);
     reply.header('set-cookie',cookie(token,86400));
     return {user:{id:user.id,username:user.username,role:user.role}};
