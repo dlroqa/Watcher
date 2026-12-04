@@ -1,0 +1,20 @@
+import {DatabaseSync} from 'node:sqlite';
+import {mkdirSync} from 'node:fs';
+import {dirname} from 'node:path';
+export function openDatabase(path) {
+  if(path!==':memory:') mkdirSync(dirname(path),{recursive:true,mode:0o700});
+  const db=new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  db.exec(`BEGIN IMMEDIATE;
+  CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','user')), suspended INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
+  CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
+  INSERT OR IGNORE INTO schema_migrations VALUES(1);
+  COMMIT;`);
+  return db;
+}

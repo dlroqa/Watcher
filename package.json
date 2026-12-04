@@ -1,0 +1,16 @@
+{
+  "name": "watcher",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node server/index.mjs"
+  },
+  "dependencies": {
+    "fastify": "^5.0.0"
+  }
+}
