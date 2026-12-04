@@ -14,5 +14,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm test
+      - run: npm run build
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t watcher:ci .
+      - run: |
+          docker run -d --name watcher-ci -p 127.0.0.1:3000:3000 watcher:ci
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health; then
+              curl --fail --silent http://127.0.0.1:3000/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker logs watcher-ci
+          exit 1
