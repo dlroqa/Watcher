@@ -9,9 +9,9 @@ test('authentication API creates, validates and revokes a session',async()=>{
   const app=buildApp(db);
   try {
     const user=await createUser(db,'alice','test-password-long','admin');
-    let response=await app.inject({method:'POST',url:'/api/auth/login',payload:{username:'alice',password:'wrong-password'}});
+    let response=await app.inject({method:'POST',url:'/api/auth/login',headers:{'x-watcher-request':'1'},payload:{username:'alice',password:'wrong-password'}});
     assert.equal(response.statusCode,401);
-    response=await app.inject({method:'POST',url:'/api/auth/login',payload:{username:'ALICE',password:'test-password-long'}});
+    response=await app.inject({method:'POST',url:'/api/auth/login',headers:{'x-watcher-request':'1'},payload:{username:'ALICE',password:'test-password-long'}});
     assert.equal(response.statusCode,200);
     assert.deepEqual(response.json().user,{id:user.id,username:'alice',role:'admin'});
     const session=response.cookies.find(({name})=>name==='watcher_session');
@@ -22,9 +22,28 @@ test('authentication API creates, validates and revokes a session',async()=>{
     response=await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie:header}});
     assert.equal(response.statusCode,200);
     assert.deepEqual(response.json().user,{id:user.id,username:'alice',role:'admin'});
-    response=await app.inject({method:'POST',url:'/api/auth/logout',headers:{cookie:header}});
+    response=await app.inject({method:'POST',url:'/api/auth/logout',headers:{cookie:header,'x-watcher-request':'1'}});
     assert.equal(response.statusCode,204);
     response=await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie:header}});
     assert.equal(response.statusCode,401);
   } finally { await app.close(); }
+});
+
+test('login throttling and password change revoke all sessions',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  const headers={'x-watcher-request':'1'};
+  try {
+    await createUser(db,'alice','test-password-long');
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',payload:{username:'alice',password:'test-password-long'}})).statusCode,403);
+    let response=await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'alice',password:'test-password-long'}});
+    const cookie=`watcher_session=${response.cookies[0].value}`;
+    response=await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:'wrong',newPassword:'new-password-long'}});
+    assert.equal(response.statusCode,401);
+    response=await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:'test-password-long',newPassword:'new-password-long'}});
+    assert.equal(response.statusCode,204);
+    assert.equal((await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie}})).statusCode,401);
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'alice',password:'new-password-long'}})).statusCode,200);
+    for(let i=0;i<8;i++) await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'missing',password:'wrong'}});
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'alice',password:'new-password-long'}})).statusCode,429);
+  } finally {await app.close();}
 });

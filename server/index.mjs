@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
-import {createUser, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {createUser, hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {Transform} from 'node:stream';
@@ -21,6 +21,8 @@ function cookie(value,maxAge) {
 }
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
+  const loginAttempts=new Map();
+  const dummyHash=`scrypt:${'00'.repeat(16)}:${'00'.repeat(64)}`;
   app.get('/',async(_request,reply)=>{
     try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
     catch(error){if(error.code==='ENOENT') return reply.code(503).send({error:'Web interface has not been built'});throw error;}
@@ -33,10 +35,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
   app.post('/api/auth/login',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const now=Date.now(),ip=request.ip;
+    for(const [key,value] of loginAttempts) if(value.until<=now) loginAttempts.delete(key);
+    let entry=loginAttempts.get(ip);
+    if(!entry){if(loginAttempts.size>=10000) return reply.code(429).send({error:'Too many attempts'});entry={count:0,until:now+60000};loginAttempts.set(ip,entry);}
+    if(entry.count>=10) return reply.header('retry-after',String(Math.ceil((entry.until-now)/1000))).code(429).send({error:'Too many attempts'});
+    entry.count++;
     const {username,password}=request.body||{};
-    if(typeof username!=='string'||typeof password!=='string') return reply.code(400).send({error:'Invalid credentials'});
+    if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
     const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
-    if(!user||user.suspended||!await verifyPassword(password,user.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
+    const valid=await verifyPassword(password,user?.password_hash||dummyHash);
+    if(!user||user.suspended||!valid||!db.prepare('SELECT id FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
     const token=issueSession(db,user.id);
     reply.header('set-cookie',cookie(token,86400));
     return {user:{id:user.id,username:user.username,role:user.role}};
@@ -47,7 +57,27 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return {user};
   });
   app.post('/api/auth/logout',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     revokeSession(db,cookies(request.headers.cookie)[sessionCookie]);
+    reply.header('set-cookie',cookie('',0));
+    return reply.code(204).send();
+  });
+  app.post('/api/auth/password',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    const {currentPassword,newPassword}=request.body||{};
+    if(typeof currentPassword!=='string'||typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256) return reply.code(400).send({error:'Invalid password'});
+    const stored=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
+    if(!await verifyPassword(currentPassword,stored.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
+    const hash=await hashPassword(newPassword);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const updated=db.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND suspended=0').run(hash,user.id,stored.password_hash);
+      if(!updated.changes){db.exec('ROLLBACK');return reply.code(409).send({error:'Account changed; try again'});}
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
     reply.header('set-cookie',cookie('',0));
     return reply.code(204).send();
   });
