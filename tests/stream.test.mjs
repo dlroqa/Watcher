@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readChatStream} from '../web/stream.js';
+function stream(chunks){return new ReadableStream({start(controller){for(const c of chunks)controller.enqueue(new TextEncoder().encode(c));controller.close();}});}
+test('stream parser handles split events and completion',async()=>{
+  const values=[];
+  const result=await readChatStream(stream(['data: {"choices":[{"delta":{"content":"Hel','lo"}}]}\r\n\r\ndata: {"choices":[{"delta":{"content":"!"}}]}\n\n','data: [DONE]\n\n']),x=>values.push(x));
+  assert.equal(result,'Hello!');assert.deepEqual(values,['Hello','Hello!']);
+});
+test('stream parser rejects truncated and error streams',async()=>{
+  await assert.rejects(readChatStream(stream(['data: {"choices":[]}\n\n']),()=>{}),/before completion/);
+  await assert.rejects(readChatStream(stream(['data: {"error":{"message":"bad"}}\n\n']),()=>{}),/stream error/);
+});
