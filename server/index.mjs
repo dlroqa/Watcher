@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
-import {issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {createUser, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 
 const sessionCookie='watcher_session';
 function cookies(header='') {
@@ -34,6 +34,45 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     revokeSession(db,cookies(request.headers.cookie)[sessionCookie]);
     reply.header('set-cookie',cookie('',0));
     return reply.code(204).send();
+  });
+  const admin=async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    if(user.role!=='admin') return reply.code(403).send({error:'Administrator required'});
+    if(request.method!=='GET' && request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    request.adminUser=user;
+  };
+  app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
+    const {username,password,role='user'}=request.body||{};
+    if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
+    try {
+      const user=await createUser(db,username,password,role);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.create:${user.id}`,Date.now());
+      return reply.code(201).send({user});
+    } catch(error) {
+      if(error.code==='ERR_SQLITE_ERROR' && String(error.message).includes('UNIQUE constraint failed')) return reply.code(409).send({error:'Username already exists'});
+      throw error;
+    }
+  });
+  app.patch('/api/admin/users/:id',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['role','suspended'].includes(key))||(!Object.hasOwn(body,'role')&&!Object.hasOwn(body,'suspended'))||(Object.hasOwn(body,'role')&&!['user','admin'].includes(body.role))||(Object.hasOwn(body,'suspended')&&typeof body.suspended!=='boolean')) return reply.code(400).send({error:'Invalid update'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const user=db.prepare('SELECT id,username,role,suspended FROM users WHERE id=?').get(request.params.id);
+      if(!user){db.exec('ROLLBACK');return reply.code(404).send({error:'User not found'});}
+      const role=body.role??user.role, suspended=body.suspended===undefined?user.suspended:Number(body.suspended);
+      if(user.role==='admin'&&!user.suspended&&(role!=='admin'||suspended)) {
+        const count=db.prepare("SELECT count(*) AS count FROM users WHERE role='admin' AND suspended=0").get().count;
+        if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
+      }
+      db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
+      if(suspended) db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
+      db.exec('COMMIT');
+      return {user:{id:user.id,username:user.username,role,suspended}};
+    } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.addHook('onClose',async()=>db.close());
   return app;

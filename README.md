@@ -5,6 +5,8 @@ A local-first, self-hosted multi-user AI WebUI with SQLite, centralized administ
 ## Status
 Pre-alpha development; not production-ready.
 
+For local development, install dependencies with `npm ci`, then run `node server/bootstrap-admin.mjs` in an interactive terminal to create the first administrator in an empty database. Set `WATCHER_DB_PATH` to choose a database path. Start the server with `npm start`. Administrators can list and create accounts and change roles or suspension through `/api/admin/users`; mutation requests must include `X-Watcher-Request: 1`. Suspending an account revokes its sessions, and the last active administrator cannot be suspended or demoted.
+
 ## Alpha scope
 React/TypeScript WebUI, Fastify gateway, SQLite WAL, invited accounts, secure sessions, administrator-managed inference providers and quotas, streaming chat, browser-local conversation history, versioned connector and memory contracts, Docker Compose and Caddy HTTPS.
 
