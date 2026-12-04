@@ -1,7 +1,9 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
 import {createUser, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
-import {encryptCredential} from './secrets.mjs';
+import {encryptCredential,decryptCredential} from './secrets.mjs';
+import {openProviderStream} from './outbound.mjs';
+import {Transform} from 'node:stream';
 import {randomUUID} from 'node:crypto';
 
 const sessionCookie='watcher_session';
@@ -15,7 +17,7 @@ function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite')) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
   app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
   app.post('/api/auth/login',async(request,reply)=>{
@@ -46,6 +48,49 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
   app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
+  app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
+    const model=request.body?.model;
+    if(typeof model!=='string'||!model.trim()||model.length>200) return reply.code(400).send({error:'Invalid model'});
+    if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
+    const id=randomUUID();
+    db.prepare('INSERT INTO models(id,provider_id,model_id,enabled) VALUES(?,?,?,1)').run(id,request.params.id,model.trim());
+    return reply.code(201).send({model:{id,provider_id:request.params.id,model_id:model.trim(),enabled:1}});
+  });
+  app.patch('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
+    const result=db.prepare('UPDATE providers SET enabled=? WHERE id=?').run(Number(request.body.enabled),request.params.id);
+    if(!result.changes) return reply.code(404).send({error:'Provider not found'});
+    return {enabled:request.body.enabled};
+  });
+  app.get('/api/models',async(request,reply)=>{
+    if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
+    return {models:db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all()};
+  });
+  app.post('/api/chat/completions',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const {model,messages}=request.body||{};
+    if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
+    const selected=db.prepare('SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
+    if(!selected) return reply.code(404).send({error:'Model unavailable'});
+    let credential;
+    try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
+    const day=new Date().toISOString().slice(0,10);
+    const usage=db.prepare('INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<100 RETURNING requests').get(user.id,day);
+    if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
+    const controller=new AbortController();
+    const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
+    reply.raw.once('close',cancel);
+    let upstream;
+    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:{model:selected.model_id,messages,stream:true}});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
+    let bytes=0;
+    const bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
+    upstream.on('error',error=>bounded.destroy(error));
+    bounded.on('close',()=>{controller.abort(); upstream.destroy();});
+    reply.header('content-type','text/event-stream; charset=utf-8').header('cache-control','no-store');
+    return reply.send(upstream.pipe(bounded));
+  });
   app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
     const {name,endpoint,credential}=request.body||{};
     if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048||typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});

@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {randomBytes} from 'node:crypto';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+
+test('authenticated chat streams only configured models and enforces quotas',async()=>{
+  process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  const db=openDatabase(':memory:'); let sent;
+  const app=buildApp(db,{providerStream:async(endpoint,options)=>{sent={endpoint,...options};return Readable.from(['data: hello\n\n','data: [DONE]\n\n']);}});
+  try {
+    const admin=await createUser(db,'admin','admin-password-long','admin'), user=await createUser(db,'user','user-password-long');
+    const adminHeaders={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    let response=await app.inject({method:'POST',url:'/api/admin/providers',headers:adminHeaders,payload:{name:'Example',endpoint:'https://example.com/v1/chat/completions',credential:'secret'}});
+    const provider=response.json().provider.id;
+    response=await app.inject({method:'POST',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders,payload:{model:'model-a'}});
+    const model=response.json().model.id;
+    const payload={model,messages:[{role:'user',content:'Hello'}]};
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,404);
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${provider}`,headers:adminHeaders,payload:{enabled:true}});
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',payload})).statusCode,401);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:{cookie:headers.cookie},payload})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'x'.repeat(16001)}]}})).statusCode,400);
+    response=await app.inject({method:'POST',url:'/api/chat/completions',headers,payload});
+    assert.equal(response.statusCode,200); assert.match(response.body,/data: hello/);
+    assert.equal(sent.body.model,'model-a'); assert.equal(sent.credential,'secret');
+    db.prepare('UPDATE usage_daily SET requests=100 WHERE user_id=?').run(user.id);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
+  } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
+});

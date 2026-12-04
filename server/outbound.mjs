@@ -23,6 +23,7 @@ export async function openProviderStream(endpoint,{body,credential,signal,timeou
   return new Promise((resolve,reject)=>{
     const req=httpsRequest(url,{method:'POST',headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,_options,callback)=>callback(null,address,4),signal},response=>{
       if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
+      if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}
       resolve(response);
     });
     req.setTimeout(timeoutMs,()=>req.destroy(new Error('Provider request timed out')));
