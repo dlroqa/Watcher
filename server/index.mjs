@@ -1,6 +1,8 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
 import {createUser, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {encryptCredential} from './secrets.mjs';
+import {randomUUID} from 'node:crypto';
 
 const sessionCookie='watcher_session';
 function cookies(header='') {
@@ -43,6 +45,39 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
+  app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
+    const {name,endpoint,credential}=request.body||{};
+    if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048||typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
+    let url;
+    try {url=new URL(endpoint);} catch {return reply.code(400).send({error:'Invalid endpoint'});}
+    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash) return reply.code(400).send({error:'Endpoint must be an HTTPS URL without credentials, query or fragment'});
+    const id=randomUUID();
+    let ciphertext;
+    try {ciphertext=encryptCredential(credential,id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,name.trim(),url.href,ciphertext);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.code(201).send({provider:{id,name:name.trim(),endpoint:url.href,enabled:0}});
+  });
+  app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
+    const credential=request.body?.credential;
+    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid credential'});
+    const provider=db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id);
+    if(!provider) return reply.code(404).send({error:'Provider not found'});
+    let ciphertext;
+    try {ciphertext=encryptCredential(credential,provider.id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(ciphertext,provider.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.credential:${provider.id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.code(204).send();
+  });
   app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
     const {username,password,role='user'}=request.body||{};
     if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
