@@ -1,0 +1,7 @@
+const database=new Promise((resolve,reject)=>{
+  const request=indexedDB.open('watcher-local',1);
+  request.onupgradeneeded=()=>request.result.createObjectStore('conversations',{keyPath:'id'});
+  request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error);
+});
+export async function listChats(userId){const db=await database;return new Promise((resolve,reject)=>{const req=db.transaction('conversations').objectStore('conversations').getAll();req.onsuccess=()=>resolve(req.result.filter(c=>c.userId===userId).sort((a,b)=>b.updated-a.updated));req.onerror=()=>reject(req.error);});}
+export async function saveChat(chat){const db=await database;return new Promise((resolve,reject)=>{const tx=db.transaction('conversations','readwrite');tx.objectStore('conversations').put(chat);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}

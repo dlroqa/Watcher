@@ -8,9 +8,13 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "build": "vite build"
   },
   "dependencies": {
-    "fastify": "^5.0.0"
+    "fastify": "^5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.1"
   }
 }

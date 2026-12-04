@@ -5,6 +5,8 @@ import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
 
 const sessionCookie='watcher_session';
 function cookies(header='') {
@@ -19,6 +21,16 @@ function cookie(value,maxAge) {
 }
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
+  app.get('/',async(_request,reply)=>{
+    try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
+    catch(error){if(error.code==='ENOENT') return reply.code(503).send({error:'Web interface has not been built'});throw error;}
+  });
+  app.get('/assets/:file',async(request,reply)=>{
+    const file=request.params.file;
+    if(!/^[\w-]+\.(?:js|css)$/.test(file)) return reply.code(404).send();
+    try {return reply.type(file.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8').send(await readFile(fileURLToPath(new URL(`../dist/assets/${file}`,import.meta.url))));}
+    catch(error){if(error.code==='ENOENT') return reply.code(404).send();throw error;}
+  });
   app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
   app.post('/api/auth/login',async(request,reply)=>{
     const {username,password}=request.body||{};
