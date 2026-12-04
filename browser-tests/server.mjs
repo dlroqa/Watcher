@@ -1,0 +1,13 @@
+import {Readable} from 'node:stream';
+import {openDatabase} from '../server/database.mjs';
+import {createUser} from '../server/auth.mjs';
+import {encryptCredential} from '../server/secrets.mjs';
+import {buildApp} from '../server/index.mjs';
+process.env.WATCHER_SECRET_KEY='12'.repeat(32);
+const db=openDatabase(':memory:');
+await createUser(db,'browseradmin','browser-test-password','admin');
+await createUser(db,'browseruser','browser-test-password');
+db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('test-provider','Test provider','https://example.com/v1/chat/completions',encryptCredential('test-key','test-provider'));
+db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('test-model','test-provider','test-model');
+const app=buildApp(db,{providerStream:async()=>Readable.from(['data: {"choices":[{"delta":{"content":"Hello from Watcher"}}]}\n\n','data: [DONE]\n\n'])});
+await app.listen({host:'127.0.0.1',port:4179});
