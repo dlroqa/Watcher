@@ -25,6 +25,9 @@ test('administrator creates an account through the interface',async({page},testI
   await login(page,'browseradmin');
   await page.getByRole('button',{name:'Administration'}).click();
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
+  await page.getByLabel('Daily requests per account').fill('125');
+  await page.getByRole('button',{name:'Save limit'}).click();
+  await expect(page.getByText('Daily limit saved.')).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('administration.png'),fullPage:true});
   const username=`new-${testInfo.project.name}`;
   await page.getByLabel('Username').fill(username);

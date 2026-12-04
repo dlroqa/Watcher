@@ -89,6 +89,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:Number(db.prepare("SELECT value FROM settings WHERE key='daily_request_limit'").get()?.value??100)}));
+  app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||Object.keys(body).length!==1||!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000) return reply.code(400).send({error:'Daily limit must be an integer from 1 to 10000'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare("INSERT INTO settings(key,value) VALUES('daily_request_limit',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(body.dailyRequestLimit));
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,'settings.daily_request_limit',Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return {dailyRequestLimit:body.dailyRequestLimit};
+  });
   app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
@@ -119,7 +131,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let credential;
     try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
     const day=new Date().toISOString().slice(0,10);
-    const usage=db.prepare('INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<100 RETURNING requests').get(user.id,day);
+    const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
