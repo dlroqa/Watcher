@@ -30,6 +30,10 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await page.reload();
   await expect(page.getByText('Response incomplete')).toBeVisible();
+  await page.getByLabel('Message').fill('Follow up');
+  await page.getByRole('button',{name:'Send'}).click();
+  await expect(page.getByText('Interruption noted')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await page.getByLabel('Message').fill('Private unfinished draft');
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();

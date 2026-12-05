@@ -15,3 +15,12 @@ test('context accounts for JSON escaping and does not silently truncate messages
   assert.ok(JSON.stringify(result.messages).length<=100000);
   assert.throws(()=>selectContext([long]),/too large/);
 });
+test('context marks incomplete assistant responses without mutating saved messages',()=>{
+  const history=[{role:'user',content:'question'},{role:'assistant',content:'partial',status:'incomplete'},{role:'user',content:'continue'}];
+  const result=selectContext(history);
+  assert.equal(result.messages[1].content,'partial\n[Response was interrupted and is incomplete.]');
+  assert.equal(history[1].content,'partial');
+  assert.equal(result.messages[1].status,undefined);
+  const oversized=selectContext([{role:'assistant',content:'x'.repeat(16000),status:'incomplete'},{role:'user',content:'continue'}]);
+  assert.equal(oversized.omitted,1);assert.equal(oversized.messages.length,1);
+});
