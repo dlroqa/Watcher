@@ -9,6 +9,7 @@ import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
+import {isIP} from 'node:net';
 
 const sessionCookie='watcher_session';
 function cookies(header='') {
@@ -21,8 +22,11 @@ function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog()}={}) {
-  const app=Fastify({logger:false,bodyLimit:1048576});
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
+  const proxyFamily=isIP(trustedProxyIp);
+  if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
+  const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
+  const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
   const connectors=connectorRegistry;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
