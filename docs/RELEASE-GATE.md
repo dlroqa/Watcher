@@ -2,6 +2,8 @@
 
 Status: **pre-alpha; not approved for public deployment**. This page records current evidence and outstanding decisions. A checked automated test is evidence for its specific scenario, not a security review or proof that a release is safe.
 
+The preliminary [security review notes](SECURITY-REVIEW.md) record the current trust boundaries and limitations; deployment-specific review and approval remain outstanding.
+
 ## Implementation and evidence
 
 | Area | Current evidence | Still needed before release |
