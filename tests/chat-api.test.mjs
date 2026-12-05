@@ -18,9 +18,15 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     const provider=response.json().provider.id;
     response=await app.inject({method:'POST',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders,payload:{model:'model-a'}});
     const model=response.json().model.id;
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders,payload:{model:'model-a'}})).statusCode,409);
+    assert.equal((await app.inject({method:'GET',url:`/api/admin/providers/${provider}/models`,headers})).statusCode,403);
+    assert.equal((await app.inject({method:'GET',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders})).json().models[0].model_id,'model-a');
     const payload={model,messages:[{role:'user',content:'Hello'}]};
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,404);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${provider}`,headers:adminHeaders,payload:{enabled:true}});
+    assert.equal((await app.inject({method:'PATCH',url:`/api/admin/providers/${provider}/models/${model}`,headers:adminHeaders,payload:{enabled:false}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,404);
+    assert.equal((await app.inject({method:'PATCH',url:`/api/admin/providers/${provider}/models/${model}`,headers:adminHeaders,payload:{enabled:true}})).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',payload})).statusCode,401);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:{cookie:headers.cookie},payload})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'x'.repeat(16001)}]}})).statusCode,400);

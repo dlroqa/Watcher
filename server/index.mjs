@@ -105,13 +105,34 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return {dailyRequestLimit:body.dailyRequestLimit};
   });
   app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
+  app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
+    if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
+    return {models:db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id)};
+  });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
     if(typeof model!=='string'||!model.trim()||model.length>200) return reply.code(400).send({error:'Invalid model'});
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     const id=randomUUID();
-    db.prepare('INSERT INTO models(id,provider_id,model_id,enabled) VALUES(?,?,?,1)').run(id,request.params.id,model.trim());
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(db.prepare('SELECT id FROM models WHERE provider_id=? AND model_id=?').get(request.params.id,model.trim())) {db.exec('ROLLBACK');return reply.code(409).send({error:'Model already exists for this provider'});}
+      db.prepare('INSERT INTO models(id,provider_id,model_id,enabled) VALUES(?,?,?,1)').run(id,request.params.id,model.trim());
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
     return reply.code(201).send({model:{id,provider_id:request.params.id,model_id:model.trim(),enabled:1}});
+  });
+  app.patch('/api/admin/providers/:id/models/:modelId',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('UPDATE models SET enabled=? WHERE id=? AND provider_id=?').run(Number(request.body.enabled),request.params.modelId,request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.update:${request.params.modelId}`,Date.now());
+      db.exec('COMMIT');
+      return {enabled:request.body.enabled};
+    } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.patch('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
     if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
