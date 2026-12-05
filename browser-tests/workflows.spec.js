@@ -22,6 +22,11 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByRole('button',{name:'Administration'})).toHaveCount(0);
   await page.getByLabel('Import conversation file').setInputFiles({name:'watcher.json',mimeType:'application/json',buffer:Buffer.from(content)});
   await expect(page.getByRole('status')).toHaveText('Imported 1 conversation.');
+  await page.getByLabel('Search conversations').fill('watcher hello');
+  await expect(page.getByRole('button',{name:'A browser test question'})).toBeVisible();
+  await page.getByLabel('Search conversations').fill('unmatched term');
+  await expect(page.getByText('No matching conversations.')).toBeVisible();
+  await page.getByLabel('Search conversations').clear();
   await page.getByRole('button',{name:'A browser test question'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await page.getByLabel('Import conversation file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{bad')});

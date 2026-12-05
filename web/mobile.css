@@ -1,1 +1,2 @@
 @media(max-width:700px){aside{width:145px}aside nav{display:flex}aside .sidebar-label{display:block;font-size:8px}aside .account button{display:block}aside .account{flex-wrap:wrap}aside .account button{margin-left:0}aside .new{font-size:11px}aside .new::first-letter{font-size:inherit}}
+.search{width:100%;background:#111612;color:#edf4ec;border:1px solid #39443a;border-radius:8px;padding:9px;font-size:12px}.search-empty{color:#9ba79b;font-size:12px;margin:10px 8px}.search:focus-visible{outline:2px solid #c7e5bc;outline-offset:2px}
