@@ -32,12 +32,15 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'x'.repeat(16001)}]}})).statusCode,400);
     response=await app.inject({method:'POST',url:'/api/chat/completions',headers,payload});
     assert.equal(response.statusCode,200); assert.match(response.body,/data: hello/);
-    assert.equal(sent.body.model,'model-a'); assert.equal(sent.credential,'secret');
+    assert.equal(sent.body.model,'model-a'); assert.equal(sent.credential,'secret');assert.equal(sent.body.max_tokens,2048);
     assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers,payload:{dailyRequestLimit:1}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers:adminHeaders,payload:{dailyRequestLimit:0}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers:adminHeaders,payload:{maxOutputTokens:8193}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers:adminHeaders,payload:{maxOutputTokens:512}})).statusCode,200);
     assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers:adminHeaders,payload:{dailyRequestLimit:1}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/settings',headers:adminHeaders})).json().dailyRequestLimit,1);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
+    assert.equal(sent.body.max_tokens,512);
   } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
 });

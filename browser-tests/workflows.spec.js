@@ -54,8 +54,9 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Enable model'}).click();
   await expect(page.getByText('Model enabled.')).toBeVisible();
   await page.getByLabel('Daily requests per account').fill('125');
-  await page.getByRole('button',{name:'Save limit'}).click();
-  await expect(page.getByText('Daily limit saved.')).toBeVisible();
+  await page.getByLabel('Maximum output tokens').fill('1024');
+  await page.getByRole('button',{name:'Save limits'}).click();
+  await expect(page.getByText('Usage limits saved.')).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('administration.png'),fullPage:true});
   const username=`new-${testInfo.project.name}`;
   await page.getByLabel('Username').fill(username);

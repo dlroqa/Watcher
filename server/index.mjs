@@ -174,17 +174,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
-  app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:Number(db.prepare("SELECT value FROM settings WHERE key='daily_request_limit'").get()?.value??100)}));
+  const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
+  app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
   app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
-    if(!body||Object.keys(body).length!==1||!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000) return reply.code(400).send({error:'Daily limit must be an integer from 1 to 10000'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length===0||Object.keys(body).some(key=>!['dailyRequestLimit','maxOutputTokens'].includes(key))||(Object.hasOwn(body,'dailyRequestLimit')&&(!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000))||(Object.hasOwn(body,'maxOutputTokens')&&(!Number.isInteger(body.maxOutputTokens)||body.maxOutputTokens<1||body.maxOutputTokens>8192))) return reply.code(400).send({error:'Invalid usage limits'});
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare("INSERT INTO settings(key,value) VALUES('daily_request_limit',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(body.dailyRequestLimit));
-      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,'settings.daily_request_limit',Date.now());
+      const save=db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+      if(Object.hasOwn(body,'dailyRequestLimit'))save.run('daily_request_limit',String(body.dailyRequestLimit));
+      if(Object.hasOwn(body,'maxOutputTokens'))save.run('max_output_tokens',String(body.maxOutputTokens));
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,'settings.usage_limits',Date.now());
       db.exec('COMMIT');
     } catch(error){db.exec('ROLLBACK');throw error;}
-    return {dailyRequestLimit:body.dailyRequestLimit};
+    return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
   app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
@@ -243,7 +246,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);
     let upstream;
-    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:{model:selected.model_id,messages,stream:true}});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
+    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:{model:selected.model_id,messages,stream:true,max_tokens:getSetting('max_output_tokens',2048)}});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
     let bytes=0;
     const bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
     upstream.on('error',error=>bounded.destroy(error));
