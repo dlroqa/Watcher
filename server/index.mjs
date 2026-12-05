@@ -21,9 +21,9 @@ function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog()}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
-  const connectors=createConnectorCatalog();
+  const connectors=connectorRegistry;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
     if(!request.url.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(request.method))return;
@@ -133,6 +133,24 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
   app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
+  app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
+    if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
+    return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};
+  });
+  app.put('/api/admin/connectors/:id/grants/:userId',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.granted!=='boolean'||Object.keys(request.body).length!==1)return reply.code(400).send({error:'Invalid grant'});
+    const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server');
+    if(!connector)return reply.code(404).send({error:'Connector not found'});
+    if(request.body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(request.body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
+      if(request.body.granted)db.prepare('INSERT OR IGNORE INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(connector.id,request.params.userId,request.adminUser.id,Date.now());
+      else db.prepare('DELETE FROM connector_grants WHERE connector_id=? AND user_id=?').run(connector.id,request.params.userId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`connector.${request.body.granted?'grant':'revoke'}:${connector.id}:${request.params.userId}`,Date.now());
+      db.exec('COMMIT');return {granted:request.body.granted};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/invitations',{preHandler:admin},async(_request,reply)=>{
     reply.header('cache-control','no-store');
     return {invitations:db.prepare('SELECT i.id,i.expires_at,u.username AS created_by FROM invitations i JOIN users u ON u.id=i.created_by WHERE i.used_at IS NULL AND i.expires_at>? AND i.id NOT IN (SELECT invitation_id FROM invitation_revocations) ORDER BY i.expires_at DESC').all(Date.now())};
@@ -290,7 +308,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
       }
       db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
-      if(suspended) db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      if(suspended){db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
       db.exec('COMMIT');
       return {user:{id:user.id,username:user.username,role,suspended}};
