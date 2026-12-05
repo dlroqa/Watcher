@@ -20,6 +20,12 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await login(page,'browseruser');
   await expect(page.getByText('Hello from Watcher')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Administration'})).toHaveCount(0);
+  await page.getByLabel('Import conversation file').setInputFiles({name:'watcher.json',mimeType:'application/json',buffer:Buffer.from(content)});
+  await expect(page.getByRole('status')).toHaveText('Imported 1 conversation.');
+  await page.getByRole('button',{name:'A browser test question'}).click();
+  await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await page.getByLabel('Import conversation file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{bad')});
+  await expect(page.getByRole('alert')).toContainText('Import failed');
 });
 test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');
