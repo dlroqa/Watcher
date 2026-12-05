@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import './admin.css';
 const headers={'content-type':'application/json','x-watcher-request':'1'};
-async function call(path,method='GET',body){const response=await fetch(path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||'Request failed');}return response.status===204?null:response.json();}
+async function call(path,method='GET',body){const response=await fetch(path,{method,headers:body===undefined?{'x-watcher-request':'1'}:headers,...(body!==undefined?{body:JSON.stringify(body)}:{})});if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||'Request failed');}return response.status===204?null:response.json();}
 function Quota(){
   const [limit,setLimit]=useState(''),[tokens,setTokens]=useState(''),[message,setMessage]=useState(''),[saving,setSaving]=useState(false);
   useEffect(()=>{call('/api/admin/settings').then(result=>{setLimit(String(result.dailyRequestLimit));setTokens(String(result.maxOutputTokens));}).catch(e=>setMessage(e.message));},[]);
