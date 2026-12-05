@@ -83,3 +83,22 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).json().connections.length,0);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
+
+test('MCP discovery is rate limited per authorized account, separately from administrator checks',async()=>{
+  const db=openDatabase(':memory:');let requests=0;
+  const factory=()=>({request:async message=>{requests++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[]}};},notify:async()=>{}});
+  const app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),adminHeaders=headers(admin.id),userHeaders=headers(user.id),otherHeaders=headers(other.id);
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('connection','Fixture','https://example.com/mcp');
+    const grant=db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)');grant.run('connection',user.id,admin.id,Date.now());grant.run('connection',other.id,admin.id,Date.now());
+    const discover='/api/mcp-connections/connection/tools',check='/api/admin/mcp-connections/connection/check';
+    for(let i=0;i<10;i++)assert.equal((await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}})).statusCode,200);
+    const before=requests,limited=await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}});
+    assert.equal(limited.statusCode,429);assert.ok(Number(limited.headers['retry-after'])>0);assert.equal(requests,before);
+    assert.equal((await app.inject({method:'POST',url:discover,headers:otherHeaders,payload:{}})).statusCode,200);
+    for(let i=0;i<10;i++)assert.equal((await app.inject({method:'POST',url:check,headers:adminHeaders,payload:{}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:check,headers:adminHeaders,payload:{}})).statusCode,429);
+  }finally{await app.close();}
+});

@@ -64,6 +64,8 @@ Administrators can replace or remove a saved MCP bearer token without deleting t
 
 For servers that issue MCP session IDs, Watcher attempts to terminate each session after a check, discovery, or call. Cleanup is time-limited and best effort; a server may refuse or fail to receive it.
 
+MCP discovery is limited to ten attempts per account per minute, separately from administrator connection checks. These limits are shared through the database and include failed attempts.
+
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
 
 The server includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable connectors; suspending an account removes its grants. Authorization is checked when execution starts, so revocation does not stop work already running. No external connector execution route is exposed.

@@ -232,6 +232,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const connection=db.prepare('SELECT id,endpoint,credential_ciphertext FROM mcp_connections WHERE id=?').get(request.params.id);
     if(!connection)return reply.code(404).send({error:'Connection not found'});
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    const retry=consumeAuthAttempt(db,'mcp-admin-check',request.adminUser.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many MCP checks; try again later'});
     let credential;
     try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
     db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.check:${connection.id}`,Date.now());
@@ -260,6 +262,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    const retry=consumeAuthAttempt(db,'mcp-discovery',user.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many MCP discoveries; try again later'});
     let credential;
     try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
     db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.discover:${connection.id}`,Date.now());
