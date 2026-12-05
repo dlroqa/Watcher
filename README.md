@@ -7,6 +7,8 @@ Pre-alpha development; not production-ready.
 
 For local development, install dependencies with `npm ci`, run `npm run build`, then run `node server/bootstrap-admin.mjs` in an interactive terminal to create the first administrator in an empty database. Set `WATCHER_DB_PATH` to choose a database path. Start the server with `npm start` and open `http://127.0.0.1:3000`. The chat interface stores conversations in the browser's IndexedDB, scoped by account ID; clearing browser data removes them. Administrators can list and create accounts and change roles or suspension through `/api/admin/users`; mutation requests must include `X-Watcher-Request: 1`. Suspending an account revokes its sessions, and the last active administrator cannot be suspended or demoted.
 
+New database files are created with owner-only permissions on Unix-like systems. Existing database file permissions are not changed automatically; check and restrict the database, its directory, backups, and SQLite sidecar files when upgrading an existing installation.
+
 Administrators can generate an invitation code in the administration screen. The code is displayed once, expires after 24 hours, and creates one standard user account when redeemed from the sign-in screen. Share it privately; possession of the code grants registration. Administrators can view and revoke pending invitations; codes cannot be recovered from the pending list.
 
 Use **Export conversations** in the sidebar to download the signed-in account's local conversations as JSON. The export is readable, unencrypted text; store it appropriately. **Import conversations** adds a validated export as new copies to the currently signed-in account without overwriting existing conversations. The import file size limit is 10 MB.
