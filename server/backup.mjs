@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
-import {openSync,closeSync,existsSync,copyFileSync,constants,chmodSync} from 'node:fs';
+import {openSync,closeSync,existsSync,readSync,writeSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -29,8 +29,15 @@ export function restoreDatabase(source,destination){
   if(existsSync(source+'-wal')||existsSync(source+'-journal')) throw new Error('Backup must be a standalone snapshot without journal files');
   if(existsSync(destination+'-wal')||existsSync(destination+'-shm')||existsSync(destination+'-journal')) throw new Error('Destination has SQLite sidecar files');
   verify(source);
-  copyFileSync(source,destination,constants.COPYFILE_EXCL);
-  chmodSync(destination,0o600);
+  // Create privately before writing any sensitive bytes, regardless of source mode or umask.
+  const input=openSync(source,'r');let output;
+  try{
+    output=openSync(destination,'wx',0o600);
+    const buffer=Buffer.allocUnsafe(65536);let read;
+    while((read=readSync(input,buffer,0,buffer.length,null))>0){
+      let offset=0;while(offset<read){const written=writeSync(output,buffer,offset,read-offset);if(!written)throw new Error('Restore write failed');offset+=written;}
+    }
+  }finally{if(output!==undefined)closeSync(output);closeSync(input);}
   verify(destination);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
