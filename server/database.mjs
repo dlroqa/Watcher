@@ -26,6 +26,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS invitation_revocations(invitation_id TEXT PRIMARY KEY REFERENCES invitations(id), revoked_by TEXT NOT NULL REFERENCES users(id), revoked_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS connector_grants(connector_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connector_id,user_id));
   CREATE TABLE IF NOT EXISTS mcp_connections(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT);
+  CREATE TABLE IF NOT EXISTS mcp_grants(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connection_id,user_id));
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
   INSERT OR IGNORE INTO schema_migrations VALUES(2);
   INSERT OR IGNORE INTO schema_migrations VALUES(3);
@@ -34,6 +35,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(6);
   INSERT OR IGNORE INTO schema_migrations VALUES(7);
   INSERT OR IGNORE INTO schema_migrations VALUES(8);
+  INSERT OR IGNORE INTO schema_migrations VALUES(9);
   COMMIT;`);
   return db;
 }

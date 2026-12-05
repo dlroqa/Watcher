@@ -32,12 +32,25 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal(checked.statusCode,200);assert.deepEqual(checked.json(),{tools:[{name:'test_tool'}]});
     assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
     assert.deepEqual(transportOptions,{endpoint:'https://example.com/mcp',credential:'sensitive-token'});
+    const grantUrl=`${url}/${id}/grants/${user.id}`,grantsUrl=`${url}/${id}/grants`;
+    assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:userHeaders,payload:{granted:true}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
+    assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
+    assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants.length,0);
+    await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}});
+    await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:true}});
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE user_id=?').get(user.id).n,0);
+    assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,404);
+    await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:false}});
+    await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}});
     assert.throws(()=>rotateProviderKey(db,randomBytes(32).toString('hex'),newKey));
     assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,row.credential_ciphertext);
     rotateProviderKey(db,oldKey,newKey);
     assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`,newKey),'sensitive-token');
-    assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:userHeaders})).statusCode,403);
+    assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:headers(user.id)})).statusCode,403);
     assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:adminHeaders})).statusCode,204);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=?').get(id).n,0);
     assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).json().connections.length,0);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });

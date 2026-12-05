@@ -5,3 +5,4 @@
 .account-quota{padding-bottom:12px}.account-quota input{max-width:140px}.account-settings{border-bottom:1px solid #303830}.account-settings .admin-row{border-bottom:0}
 .provider-limit label{display:block;color:#b4beb3;font-size:12px;margin-top:12px}.provider-limit select{display:block;margin-top:6px;max-width:100%}
 .provider-details{margin-top:12px}.provider-details summary{color:#c7e5bc;cursor:pointer;font-size:13px}.provider-details .admin-form button{justify-self:start}
+.mcp-access{flex-basis:100%;font-size:13px}.mcp-access summary{color:#c7e5bc;cursor:pointer}.mcp-access label{display:block;padding:5px 0}.mcp-access input{display:inline;width:auto;margin:0 5px 0 0}

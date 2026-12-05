@@ -190,6 +190,23 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.get('/api/admin/mcp-connections/:id/grants',{preHandler:admin},async(request,reply)=>{
+    if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(request.params.id))return reply.code(404).send({error:'Connection not found'});
+    return {grants:db.prepare('SELECT u.id,u.username FROM mcp_grants g JOIN users u ON u.id=g.user_id WHERE g.connection_id=? ORDER BY u.username').all(request.params.id)};
+  });
+  app.put('/api/admin/mcp-connections/:id/grants/:userId',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||typeof body.granted!=='boolean')return reply.code(400).send({error:'Invalid grant'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
+      if(body.granted)db.prepare('INSERT OR IGNORE INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(request.params.id,request.params.userId,request.adminUser.id,Date.now());
+      else db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run(request.params.id,request.params.userId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.${body.granted?'grant':'revoke'}:${request.params.id}:${request.params.userId}`,Date.now());
+      db.exec('COMMIT');return {granted:body.granted};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.post('/api/admin/mcp-connections/:id/check',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid check request'});
     const connection=db.prepare('SELECT id,endpoint,credential_ciphertext FROM mcp_connections WHERE id=?').get(request.params.id);
@@ -429,7 +446,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
       }
       db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
-      if(suspended){db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);}
+      if(suspended){db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
       db.exec('COMMIT');
       return {user:{id:user.id,username:user.username,role,suspended}};
