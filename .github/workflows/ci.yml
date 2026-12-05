@@ -49,6 +49,23 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       - run: node integration/external-mcp-smoke.mjs
+  live-provider-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[live-provider-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Send a synthetic prompt through Watcher
+        env:
+          WATCHER_LIVE_ENDPOINT: ${{ vars.WATCHER_LIVE_ENDPOINT }}
+          WATCHER_LIVE_MODEL: ${{ vars.WATCHER_LIVE_MODEL }}
+          WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER: ${{ vars.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER }}
+          WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
+        run: node scripts/live-provider-smoke.mjs
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -17,7 +17,7 @@ Status: **pre-alpha; not approved for public deployment**. This page records cur
 ## Release decisions and checks
 
 - [ ] Choose the inference provider and model; configure the endpoint and model as repository Actions variables and the key as an Actions secret. Do not place credentials in chat or the repository.
-- [ ] Run the opt-in live provider smoke test and inspect its result. It sends a fixed synthetic prompt and can incur provider charges. GitHub may require its workflow file on the default branch for manual dispatch; this draft branch does not change `main`.
+- [ ] Run the opt-in live provider smoke test and inspect its result. It sends a fixed synthetic prompt and can incur provider charges. On the Alpha branch, a push with `[live-provider-check]` in the head commit message starts the dedicated Actions job; ordinary pushes do not.
 - [ ] Select and validate the MCP services intended for deployment; the public documentation smoke test does not establish compatibility with every service.
 - [ ] Complete a security review of authentication, outbound networking, manual MCP execution, quotas, and untrusted tool content.
 - [ ] Review the actual VPS deployment design and rehearse backup and restore with its storage and key-management procedures.
