@@ -17,11 +17,11 @@ export async function resolveProvider(endpoint,resolver=lookup) {
 
 // Pin DNS resolution to the validated address. TLS still verifies the original hostname.
 // Redirects are never followed and callers must handle every non-2xx response.
-export async function openProviderStream(endpoint,{body,credential,signal,timeoutMs=30000}={}) {
-  const {url,address}=await resolveProvider(endpoint);
+export async function openProviderStream(endpoint,{body,credential,signal,timeoutMs=30000}={},dependencies={}) {
+  const {url,address}=await (dependencies.resolveEndpoint||resolveProvider)(endpoint);
   if(signal?.aborted) throw signal.reason||new Error('Aborted');
   return new Promise((resolve,reject)=>{
-    const req=httpsRequest(url,{method:'POST',headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,_options,callback)=>callback(null,address,4),signal},response=>{
+    const req=httpsRequest(url,{method:'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal},response=>{
       if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
       if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}
       resolve(response);

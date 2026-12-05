@@ -1,10 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPublicIPv4,resolveProvider} from '../server/outbound.mjs';
+import {isPublicIPv4,resolveProvider,openProviderStream} from '../server/outbound.mjs';
+import {createServer} from 'node:https';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
 
 test('outbound addresses reject private, local and reserved IPv4 ranges',()=>{
   for(const ip of ['0.0.0.1','10.1.2.3','100.64.0.1','127.0.0.1','169.254.169.254','172.16.0.1','192.168.0.1','198.18.0.1','203.0.113.1','224.0.0.1','255.255.255.255','::1','::ffff:127.0.0.1']) assert.equal(isPublicIPv4(ip),false,ip);
   assert.equal(isPublicIPv4('8.8.8.8'),true);
+});
+test('HTTPS transport pins connection, verifies TLS and refuses redirects',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-tls-'));
+  let server;
+  try {
+    const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
+    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=provider.test','-addext','subjectAltName=DNS:provider.test'],{stdio:'ignore'});
+    const ca=readFileSync(cert);let redirected=0,received;
+    server=createServer({key:readFileSync(key),cert:ca},(request,response)=>{
+      if(request.url==='/redirect'){response.writeHead(302,{location:'/target'});response.end();return;}
+      if(request.url==='/target'){redirected++;response.end();return;}
+      received={host:request.headers.host,authorization:request.headers.authorization,servername:request.socket.servername};
+      response.writeHead(200,{'content-type':'text/event-stream'});response.end('data: [DONE]\n\n');
+    });
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    const port=server.address().port,endpoint=`https://provider.test:${port}/chat`;
+    const deps={ca,resolveEndpoint:async value=>({url:new URL(value),address:'127.0.0.1'})};
+    const response=await openProviderStream(endpoint,{body:{stream:true},credential:'test-secret'},deps);
+    let output='';for await(const chunk of response)output+=chunk;
+    assert.match(output,/\[DONE\]/);assert.deepEqual(received,{host:`provider.test:${port}`,authorization:'Bearer test-secret',servername:'provider.test'});
+    await assert.rejects(openProviderStream(`https://provider.test:${port}/redirect`,{body:{},credential:'test-secret'},deps),/HTTP 302/);
+    assert.equal(redirected,0);
+    await assert.rejects(openProviderStream(`https://other.test:${port}/chat`,{body:{},credential:'test-secret'},deps),/certificate|hostname|altname/i);
+  } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 test('resolution rejects literals, mixed public/private answers and IPv6-only answers',async()=>{
   const resolver=answers=>async()=>answers;
