@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createMcpClient} from '../server/mcp-client.mjs';
+
+function fixture(handler){
+  const calls=[];
+  const transport={request:async(message,options)=>{calls.push({message,options});return {jsonrpc:'2.0',id:message.id,result:await handler(message)};},notify:async(message,options)=>{calls.push({message,options});}};
+  return {client:createMcpClient(transport),calls};
+}
+const initialization={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'test',version:'1'}};
+
+test('MCP lifecycle negotiates capabilities, discovers paginated tools and calls a tool',async()=>{
+  const {client,calls}=fixture(message=>{
+    if(message.method==='initialize')return initialization;
+    if(message.method==='tools/list')return message.params.cursor?{tools:[{name:'second',inputSchema:{type:'object'}}]}:{tools:[{name:'first',inputSchema:{type:'object'}}],nextCursor:'next'};
+    return {content:[{type:'text',text:'ok'}]};
+  });
+  await assert.rejects(client.listTools(),/not initialized/);
+  await client.initialize();
+  assert.deepEqual((await client.listTools()).map(tool=>tool.name),['first','second']);
+  assert.equal((await client.callTool('first',{value:1})).content[0].text,'ok');
+  assert.deepEqual(calls.map(call=>call.message.method),['initialize','notifications/initialized','tools/list','tools/list','tools/call']);
+  assert.equal(calls[1].options.protocolVersion,'2025-11-25');
+  assert.equal(calls[2].options.protocolVersion,'2025-11-25');
+});
+
+test('MCP rejects unsupported negotiation, absent capabilities, repeated cursors and malformed replies',async()=>{
+  const bad=fixture(()=>({...initialization,protocolVersion:'unknown'}));
+  await assert.rejects(bad.client.initialize(),/Unsupported/);
+  const absent=fixture(()=>({...initialization,capabilities:{}}));await absent.client.initialize();
+  await assert.rejects(absent.client.listTools(),/does not support/);
+  const repeated=fixture(message=>message.method==='initialize'?initialization:{tools:[],nextCursor:'same'});await repeated.client.initialize();
+  await assert.rejects(repeated.client.listTools(),/cursor/);
+  const malformed=createMcpClient({request:async()=>({jsonrpc:'2.0',id:999,result:{}}),notify:async()=>{}});
+  await assert.rejects(malformed.initialize(),/Invalid MCP response/);
+});
+
+test('MCP refuses duplicate tools, invalid calls and server errors',async()=>{
+  const duplicate=fixture(message=>message.method==='initialize'?initialization:{tools:[{name:'x',inputSchema:{}},{name:'x',inputSchema:{}}]});await duplicate.client.initialize();
+  await assert.rejects(duplicate.client.listTools(),/Invalid MCP tool/);
+  await assert.rejects(duplicate.client.callTool('bad name',{}),/Invalid MCP tool call/);
+  const serverError=createMcpClient({request:async(message)=>({jsonrpc:'2.0',id:message.id,error:{code:-32603,message:'secret details'}}),notify:async()=>{}});
+  await assert.rejects(serverError.initialize(),error=>error.message==='MCP server returned an error');
+});

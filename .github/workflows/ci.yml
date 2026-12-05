@@ -1,0 +1,122 @@
+name: Watcher CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev --audit-level=high
+  mcp-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.32.2 zod@3.25.76
+      - run: node integration/mcp-sdk.mjs
+  external-mcp-smoke:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[external-mcp-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node integration/external-mcp-smoke.mjs
+  live-provider-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[live-provider-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Send a synthetic prompt through Watcher
+        env:
+          WATCHER_LIVE_ENDPOINT: ${{ vars.WATCHER_LIVE_ENDPOINT }}
+          WATCHER_LIVE_MODEL: ${{ vars.WATCHER_LIVE_MODEL }}
+          WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER: ${{ vars.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER }}
+          WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
+        run: node scripts/live-provider-smoke.mjs
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t watcher:ci .
+      - run: |
+          docker run -d --name watcher-ci -p 127.0.0.1:3000:3000 watcher:ci
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health; then
+              curl --fail --silent http://127.0.0.1:3000/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker logs watcher-ci
+          exit 1
+      - name: Verify production runtime and recovery
+        run: |
+          docker cp integration/container-smoke.mjs watcher-ci:/tmp/watcher-container-smoke.mjs
+          docker exec --user node watcher-ci node /tmp/watcher-container-smoke.mjs
+      - name: Verify loopback HTTPS proxy
+        env:
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        run: |
+          docker rm -f watcher-ci
+          docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent https://localhost:8443/api/health; then
+              curl --insecure --fail --silent https://localhost:8443/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker compose -f compose.yaml -f compose.https.yaml logs
+          exit 1
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-test-results
+          path: test-results/
+          if-no-files-found: ignore

@@ -1,7 +1,575 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
-const db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite');
-const app=Fastify({logger:false,bodyLimit:1048576});
-app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
-app.addHook('onClose',async()=>db.close());
-await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||3000)});
+import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {encryptCredential,decryptCredential} from './secrets.mjs';
+import {openProviderStream} from './outbound.mjs';
+import {consumeAuthAttempt} from './rate-limit.mjs';
+import {createConnectorCatalog} from './connectors.mjs';
+import {createMcpClient} from './mcp-client.mjs';
+import {createMcpTransport} from './mcp-transport.mjs';
+import {validateMcpArguments} from './mcp-schema.mjs';
+import {acquireMcpLease,releaseMcpLease} from './mcp-leases.mjs';
+import {Transform} from 'node:stream';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {isIP} from 'node:net';
+
+const sessionCookie='watcher_session';
+function cookies(header='') {
+  return Object.fromEntries(header.split(';').map(value=>{
+    const index=value.indexOf('=');
+    return index<0?[]:[value.slice(0,index).trim(),value.slice(index+1).trim()];
+  }).filter(([key])=>key));
+}
+function cookie(value,maxAge) {
+  const secure=process.env.NODE_ENV==='production'?'; Secure':'';
+  return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+function providerDetails(name,endpoint){
+  if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
+  let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid endpoint');}
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
+  return {name:name.trim(),endpoint:url.href};
+}
+function mcpReview(tool){
+  const description=typeof tool.description==='string'?tool.description:'';
+  if(description.length>2000||Buffer.byteLength(JSON.stringify(tool.inputSchema))>16384)throw new Error('MCP tool information exceeds review limits');
+  const review={name:tool.name,description,inputSchema:tool.inputSchema};
+  return {...review,reviewHash:createHash('sha256').update(JSON.stringify(review)).digest('hex')};
+}
+function cancelOnDisconnect(reply,controller){
+  const onClose=()=>{if(!reply.raw.writableFinished)controller.abort();};
+  reply.raw.once('close',onClose);
+  return ()=>reply.raw.removeListener('close',onClose);
+}
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
+  const proxyFamily=isIP(trustedProxyIp);
+  if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
+  const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
+  const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
+  const connectors=connectorRegistry;
+  let activeMcpChecks=0;
+  const dummyHash=hashPassword(randomUUID());
+  app.addHook('onRequest',async(request,reply)=>{
+    if(!request.url.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(request.method))return;
+    const origin=request.headers.origin,site=request.headers['sec-fetch-site'];
+    if(site&&site!=='same-origin'&&site!=='none') return reply.code(403).send({error:'Cross-origin request denied'});
+    if(origin){
+      try {
+        const parsed=new URL(origin);
+        if(!['http:','https:'].includes(parsed.protocol)||parsed.origin!==origin||parsed.host.toLowerCase()!==(request.headers.host||'').toLowerCase()) throw new Error('Origin mismatch');
+      } catch {return reply.code(403).send({error:'Cross-origin request denied'});}
+    }
+  });
+  app.addHook('onSend',async(request,reply,payload)=>{
+    reply.header('x-content-type-options','nosniff');
+    reply.header('referrer-policy','no-referrer');
+    reply.header('content-security-policy',"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
+    if(request.url.startsWith('/api/')) reply.header('cache-control','no-store');
+    return payload;
+  });
+  app.get('/',async(_request,reply)=>{
+    try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
+    catch(error){if(error.code==='ENOENT') return reply.code(503).send({error:'Web interface has not been built'});throw error;}
+  });
+  app.get('/assets/:file',async(request,reply)=>{
+    const file=request.params.file;
+    if(!/^[\w-]+\.(?:js|css)$/.test(file)) return reply.code(404).send();
+    try {return reply.type(file.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8').send(await readFile(fileURLToPath(new URL(`../dist/assets/${file}`,import.meta.url))));}
+    catch(error){if(error.code==='ENOENT') return reply.code(404).send();throw error;}
+  });
+  app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
+  app.post('/api/auth/login',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const retry=consumeAuthAttempt(db,'login',request.ip);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
+    const {username,password}=request.body||{};
+    if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
+    const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
+    const valid=await passwordVerifier(password,user?.password_hash||await dummyHash);
+    if(!user||user.suspended||!valid)return reply.code(401).send({error:'Invalid credentials'});
+    const upgraded=user.password_hash.startsWith('scrypt:')?await passwordHasher(password):null;
+    let token,current;
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      current=db.prepare('SELECT id,username,role FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash);
+      if(!current){db.exec('ROLLBACK');return reply.code(401).send({error:'Invalid credentials'});}
+      if(upgraded)db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(upgraded,user.id);
+      token=issueSession(db,user.id);
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+    reply.header('set-cookie',cookie(token,86400));
+    return {user:current};
+  });
+  app.post('/api/auth/register',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const retry=consumeAuthAttempt(db,'register',request.ip);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
+    const {token,username,password}=request.body||{};
+    if(typeof token!=='string'||! /^[a-f0-9]{64}$/.test(token)||typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256) return reply.code(400).send({error:'Invalid registration'});
+    const tokenHash=createHash('sha256').update(token).digest('hex');
+    if(!db.prepare('SELECT id FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations)').get(tokenHash,Date.now())) return reply.code(400).send({error:'Invitation is invalid or expired'});
+    const hash=await hashPassword(password),id=randomUUID(),now=Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation=db.prepare('UPDATE invitations SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations) RETURNING id').get(now,tokenHash,now);
+      if(!invitation){db.exec('ROLLBACK');return reply.code(400).send({error:'Invitation is invalid or expired'});}
+      if(db.prepare('SELECT id FROM users WHERE username=?').get(username.toLowerCase())){db.exec('ROLLBACK');return reply.code(409).send({error:'Username already exists'});}
+      db.prepare("INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,'user')").run(id,username.toLowerCase(),hash);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(id,`invitation.redeem:${invitation.id}`,now);
+      db.exec('COMMIT');
+      return reply.code(201).send({message:'Account created. Please sign in.'});
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/auth/me',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    return {user};
+  });
+  app.post('/api/auth/logout',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    revokeSession(db,cookies(request.headers.cookie)[sessionCookie]);
+    reply.header('set-cookie',cookie('',0));
+    return reply.code(204).send();
+  });
+  app.post('/api/auth/password',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    const retry=consumeAuthAttempt(db,'password',user.id);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
+    const {currentPassword,newPassword}=request.body||{};
+    if(typeof currentPassword!=='string'||typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256) return reply.code(400).send({error:'Invalid password'});
+    const stored=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
+    if(!await passwordVerifier(currentPassword,stored.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
+    const hash=await passwordHasher(newPassword);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(401).send({error:'Authentication required'});}
+      const updated=db.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND suspended=0').run(hash,user.id,stored.password_hash);
+      if(!updated.changes){db.exec('ROLLBACK');return reply.code(409).send({error:'Account changed; try again'});}
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    reply.header('set-cookie',cookie('',0));
+    return reply.code(204).send();
+  });
+  const admin=async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    if(user.role!=='admin') return reply.code(403).send({error:'Administrator required'});
+    if(request.method!=='GET' && request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    request.adminUser=user;
+  };
+  app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
+  app.get('/api/admin/audit',{preHandler:admin},async(request,reply)=>{
+    const before=request.query.before;
+    if(before!==undefined&&(!/^[1-9][0-9]*$/.test(before)||!Number.isSafeInteger(Number(before))))return reply.code(400).send({error:'Invalid audit cursor'});
+    const rows=db.prepare('SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? ORDER BY a.id DESC LIMIT 51').all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before));
+    const more=rows.length>50,events=rows.slice(0,50);
+    return {events,nextBefore:more?events.at(-1).id:null};
+  });
+  app.put('/api/admin/users/:id/quota',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'dailyRequestLimit')||(body.dailyRequestLimit!==null&&(!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000)))return reply.code(400).send({error:'Invalid account limit'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM users WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Account not found'});}
+      if(body.dailyRequestLimit===null)db.prepare('DELETE FROM user_quotas WHERE user_id=?').run(request.params.id);
+      else db.prepare('INSERT INTO user_quotas(user_id,daily_request_limit) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET daily_request_limit=excluded.daily_request_limit').run(request.params.id,body.dailyRequestLimit);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.quota:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {dailyRequestLimit:body.dailyRequestLimit};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
+  app.get('/api/admin/mcp-connections',{preHandler:admin},async()=>({connections:db.prepare('SELECT id,name,endpoint,credential_ciphertext IS NOT NULL AS has_credential FROM mcp_connections ORDER BY name,id').all()}));
+  app.post('/api/admin/mcp-connections',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['name','endpoint','credential'].includes(key)))return reply.code(400).send({error:'Invalid connection'});
+    const {name,endpoint,credential}=body;
+    if(credential!==undefined&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential)))return reply.code(400).send({error:'Invalid credential'});
+    let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
+    const id=randomUUID();let ciphertext=null;
+    if(credential!==undefined){try{ciphertext=encryptCredential(credential,`mcp:${id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('INSERT INTO mcp_connections(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run(id,details.name,details.endpoint,ciphertext);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.create:${id}`,Date.now());
+      db.exec('COMMIT');return reply.code(201).send({connection:{id,...details,has_credential:Number(ciphertext!==null)}});
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.delete('/api/admin/mcp-connections/:id',{preHandler:admin},async(request,reply)=>{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=db.prepare('DELETE FROM mcp_connections WHERE id=?').run(request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.delete:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.put('/api/admin/mcp-connections/:id/credential',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(body.credential!==null&&(typeof body.credential!=='string'||!body.credential||body.credential.length>4096||/[\r\n]/.test(body.credential))))return reply.code(400).send({error:'Invalid credential'});
+    let ciphertext=null;
+    if(body.credential!==null){try{ciphertext=encryptCredential(body.credential,`mcp:${request.params.id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run(ciphertext,request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.credential:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/admin/mcp-connections/:id/grants',{preHandler:admin},async(request,reply)=>{
+    if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(request.params.id))return reply.code(404).send({error:'Connection not found'});
+    return {grants:db.prepare('SELECT u.id,u.username FROM mcp_grants g JOIN users u ON u.id=g.user_id WHERE g.connection_id=? ORDER BY u.username').all(request.params.id)};
+  });
+  app.put('/api/admin/mcp-connections/:id/grants/:userId',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||typeof body.granted!=='boolean')return reply.code(400).send({error:'Invalid grant'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
+      if(body.granted)db.prepare('INSERT OR IGNORE INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(request.params.id,request.params.userId,request.adminUser.id,Date.now());
+      else db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run(request.params.id,request.params.userId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.${body.granted?'grant':'revoke'}:${request.params.id}:${request.params.userId}`,Date.now());
+      db.exec('COMMIT');return {granted:body.granted};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.post('/api/admin/mcp-connections/:id/check',{preHandler:admin},async(request,reply)=>{
+    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid check request'});
+    const connection=db.prepare('SELECT id,endpoint,credential_ciphertext FROM mcp_connections WHERE id=?').get(request.params.id);
+    if(!connection)return reply.code(404).send({error:'Connection not found'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    const retry=consumeAuthAttempt(db,'mcp-admin-check',request.adminUser.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many MCP checks; try again later'});
+    let credential;
+    try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.check:${connection.id}`,Date.now());
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    try{
+      client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(connection.id))return reply.code(409).send({error:'Connection was deleted during check'});
+      return {tools:tools.map(tool=>({name:tool.name}))};
+    }catch{return reply.code(502).send({error:'MCP connection check failed'});}
+    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+  });
+  app.get('/api/mcp-connections',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    return {connections:db.prepare('SELECT c.id,c.name FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id WHERE g.user_id=? ORDER BY c.name,c.id').all(user.id)};
+  });
+  app.post('/api/mcp-connections/:id/tools',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid request'});
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const connection=getConnection();
+    if(!connection)return reply.code(404).send({error:'Connection unavailable'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    const retry=consumeAuthAttempt(db,'mcp-discovery',user.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many MCP discoveries; try again later'});
+    let credential;
+    try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.discover:${connection.id}`,Date.now());
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    try{
+      client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      const current=getConnection();
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
+      return {tools:tools.map(mcpReview)};
+    }catch{return reply.code(502).send({error:'MCP connection check failed'});}
+    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+  });
+  app.post('/api/mcp-connections/:id/call',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments','reviewHash'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||typeof body.reviewHash!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewHash)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const connection=getConnection();
+    if(!connection)return reply.code(404).send({error:'Connection unavailable'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    let credential;try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    const day=new Date().toISOString().slice(0,10);
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('INSERT OR IGNORE INTO mcp_usage(user_id,day,calls) VALUES(?,?,0)').run(user.id,day);
+      const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<100').run(user.id,day);
+      if(!count.changes){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily MCP call limit reached'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.call:${connection.id}:${body.name}`,Date.now());
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    try{
+      client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      const tool=tools.find(tool=>tool.name===body.name);
+      if(!tool)return reply.code(404).send({error:'Tool unavailable'});
+      if(mcpReview(tool).reviewHash!==body.reviewHash)return reply.code(409).send({error:'Tool details changed. Discover and review the tool again.'});
+      const validation=await validateMcpArguments(tool.inputSchema,body.arguments,controller.signal);
+      if(validation==='invalid')return reply.code(422).send({error:'Arguments do not match the tool input schema'});
+      if(validation!=='valid')return reply.code(422).send({error:'Tool input schema cannot be safely validated'});
+      const current=getConnection();
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
+      const result=await client.callTool(body.name,body.arguments,controller.signal);
+      const after=getConnection();
+      if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
+      return {result};
+    }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
+    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+  });
+  app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
+    if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
+    return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};
+  });
+  app.put('/api/admin/connectors/:id/grants/:userId',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.granted!=='boolean'||Object.keys(request.body).length!==1)return reply.code(400).send({error:'Invalid grant'});
+    const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server');
+    if(!connector)return reply.code(404).send({error:'Connector not found'});
+    if(request.body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(request.body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
+      if(request.body.granted)db.prepare('INSERT OR IGNORE INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(connector.id,request.params.userId,request.adminUser.id,Date.now());
+      else db.prepare('DELETE FROM connector_grants WHERE connector_id=? AND user_id=?').run(connector.id,request.params.userId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`connector.${request.body.granted?'grant':'revoke'}:${connector.id}:${request.params.userId}`,Date.now());
+      db.exec('COMMIT');return {granted:request.body.granted};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/admin/invitations',{preHandler:admin},async(_request,reply)=>{
+    reply.header('cache-control','no-store');
+    return {invitations:db.prepare('SELECT i.id,i.expires_at,u.username AS created_by FROM invitations i JOIN users u ON u.id=i.created_by WHERE i.used_at IS NULL AND i.expires_at>? AND i.id NOT IN (SELECT invitation_id FROM invitation_revocations) ORDER BY i.expires_at DESC').all(Date.now())};
+  });
+  app.post('/api/admin/invitations/:id/revoke',{preHandler:admin},async(request,reply)=>{
+    const now=Date.now();db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('INSERT INTO invitation_revocations(invitation_id,revoked_by,revoked_at) SELECT id,?,? FROM invitations WHERE id=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations)').run(request.adminUser.id,now,request.params.id,now);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Pending invitation not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`invitation.revoke:${request.params.id}`,now);
+      db.exec('COMMIT');return reply.code(204).send();
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.post('/api/admin/invitations',{preHandler:admin},async(request,reply)=>{
+    const token=randomBytes(32).toString('hex'),id=randomUUID(),expiresAt=Date.now()+86400000;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT INTO invitations(id,token_hash,created_by,expires_at) VALUES(?,?,?,?)').run(id,createHash('sha256').update(token).digest('hex'),request.adminUser.id,expiresAt);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`invitation.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
+  });
+  const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
+  app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
+  app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length===0||Object.keys(body).some(key=>!['dailyRequestLimit','maxOutputTokens'].includes(key))||(Object.hasOwn(body,'dailyRequestLimit')&&(!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000))||(Object.hasOwn(body,'maxOutputTokens')&&(!Number.isInteger(body.maxOutputTokens)||body.maxOutputTokens<1||body.maxOutputTokens>8192))) return reply.code(400).send({error:'Invalid usage limits'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const save=db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+      if(Object.hasOwn(body,'dailyRequestLimit'))save.run('daily_request_limit',String(body.dailyRequestLimit));
+      if(Object.hasOwn(body,'maxOutputTokens'))save.run('max_output_tokens',String(body.maxOutputTokens));
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,'settings.usage_limits',Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
+  });
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id ORDER BY p.name").all()}));
+  app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||!Object.hasOwn(body,'name')||!Object.hasOwn(body,'endpoint'))return reply.code(400).send({error:'Invalid provider'});
+    let details;try{details=providerDetails(body.name,body.endpoint);}catch(error){return reply.code(400).send({error:error.message});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing=db.prepare('SELECT endpoint,enabled FROM providers WHERE id=?').get(request.params.id);
+      if(!existing){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      const enabled=existing.endpoint===details.endpoint?existing.enabled:0;
+      db.prepare('UPDATE providers SET name=?,endpoint=?,enabled=? WHERE id=?').run(details.name,details.endpoint,enabled,request.params.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.details:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {provider:{id:request.params.id,...details,enabled}};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.put('/api/admin/providers/:id/output-limit',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!['max_tokens','max_completion_tokens','none'].includes(body.parameter))return reply.code(400).send({error:'Invalid output limit parameter'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      db.prepare('INSERT INTO provider_options(provider_id,output_limit_parameter) VALUES(?,?) ON CONFLICT(provider_id) DO UPDATE SET output_limit_parameter=excluded.output_limit_parameter').run(request.params.id,body.parameter);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.output_limit:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {parameter:body.parameter};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
+    if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
+    return {models:db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id)};
+  });
+  app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
+    const model=request.body?.model;
+    if(typeof model!=='string'||!model.trim()||model.length>200) return reply.code(400).send({error:'Invalid model'});
+    if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
+    const id=randomUUID();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(db.prepare('SELECT id FROM models WHERE provider_id=? AND model_id=?').get(request.params.id,model.trim())) {db.exec('ROLLBACK');return reply.code(409).send({error:'Model already exists for this provider'});}
+      db.prepare('INSERT INTO models(id,provider_id,model_id,enabled) VALUES(?,?,?,1)').run(id,request.params.id,model.trim());
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.code(201).send({model:{id,provider_id:request.params.id,model_id:model.trim(),enabled:1}});
+  });
+  app.patch('/api/admin/providers/:id/models/:modelId',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('UPDATE models SET enabled=? WHERE id=? AND provider_id=?').run(Number(request.body.enabled),request.params.modelId,request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.update:${request.params.modelId}`,Date.now());
+      db.exec('COMMIT');
+      return {enabled:request.body.enabled};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.patch('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
+    if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('UPDATE providers SET enabled=? WHERE id=?').run(Number(request.body.enabled),request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.${request.body.enabled?'enable':'disable'}:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {enabled:request.body.enabled};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.get('/api/models',async(request,reply)=>{
+    if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
+    return {models:db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all()};
+  });
+  app.get('/api/usage',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    const now=new Date(),day=now.toISOString().slice(0,10);
+    const used=db.prepare('SELECT requests FROM usage_daily WHERE user_id=? AND day=?').get(user.id,day)?.requests??0;
+    const limit=db.prepare('SELECT daily_request_limit FROM user_quotas WHERE user_id=?').get(user.id)?.daily_request_limit??getSetting('daily_request_limit',100);
+    const resetsAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString();
+    return {used,limit,resetsAt};
+  });
+  app.post('/api/chat/completions',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user) return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const {model,messages}=request.body||{};
+    if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
+    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
+    if(!selected) return reply.code(404).send({error:'Model unavailable'});
+    let credential;
+    try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
+    const day=new Date().toISOString().slice(0,10);
+    const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
+    if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
+    const controller=new AbortController();
+    const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
+    reply.raw.once('close',cancel);
+    let upstream;
+    const providerBody={model:selected.model_id,messages,stream:true};
+    if(selected.output_limit_parameter!=='none')providerBody[selected.output_limit_parameter]=getSetting('max_output_tokens',2048);
+    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:providerBody});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
+    let bytes=0;
+    const bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
+    upstream.on('error',error=>bounded.destroy(error));
+    bounded.on('close',()=>{controller.abort(); upstream.destroy();});
+    reply.header('content-type','text/event-stream; charset=utf-8').header('cache-control','no-store');
+    return reply.send(upstream.pipe(bounded));
+  });
+  app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
+    const {name,endpoint,credential}=request.body||{};
+    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
+    let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
+    const id=randomUUID();
+    let ciphertext;
+    try {ciphertext=encryptCredential(credential,id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,details.name,details.endpoint,ciphertext);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.code(201).send({provider:{id,...details,enabled:0}});
+  });
+  app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
+    const credential=request.body?.credential;
+    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid credential'});
+    const provider=db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id);
+    if(!provider) return reply.code(404).send({error:'Provider not found'});
+    let ciphertext;
+    try {ciphertext=encryptCredential(credential,provider.id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(ciphertext,provider.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.credential:${provider.id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.code(204).send();
+  });
+  app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
+    const {username,password,role='user'}=request.body||{};
+    if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
+    const user={id:randomUUID(),username:username.toLowerCase(),role},hash=await passwordHasher(password);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+      if(!current||current.id!==request.adminUser.id||current.role!=='admin'){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator required'});}
+      db.prepare('INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)').run(user.id,user.username,hash,role);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.create:${user.id}`,Date.now());
+      db.exec('COMMIT');
+      return reply.code(201).send({user});
+    } catch(error) {
+      db.exec('ROLLBACK');
+      if(error.code==='ERR_SQLITE_ERROR' && String(error.message).includes('UNIQUE constraint failed')) return reply.code(409).send({error:'Username already exists'});
+      throw error;
+    }
+  });
+  app.patch('/api/admin/users/:id',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['role','suspended'].includes(key))||(!Object.hasOwn(body,'role')&&!Object.hasOwn(body,'suspended'))||(Object.hasOwn(body,'role')&&!['user','admin'].includes(body.role))||(Object.hasOwn(body,'suspended')&&typeof body.suspended!=='boolean')) return reply.code(400).send({error:'Invalid update'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const user=db.prepare('SELECT id,username,role,suspended FROM users WHERE id=?').get(request.params.id);
+      if(!user){db.exec('ROLLBACK');return reply.code(404).send({error:'User not found'});}
+      const role=body.role??user.role, suspended=body.suspended===undefined?user.suspended:Number(body.suspended);
+      if(user.role==='admin'&&!user.suspended&&(role!=='admin'||suspended)) {
+        const count=db.prepare("SELECT count(*) AS count FROM users WHERE role='admin' AND suspended=0").get().count;
+        if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
+      }
+      db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
+      if(suspended){db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
+      db.exec('COMMIT');
+      return {user:{id:user.id,username:user.username,role,suspended}};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.addHook('onClose',async()=>db.close());
+  return app;
+}
+
+if(import.meta.url===new URL(process.argv[1],`file://${process.cwd()}/`).href) {
+  const app=buildApp();
+  await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||3000)});
+}
