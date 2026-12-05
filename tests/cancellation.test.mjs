@@ -58,3 +58,28 @@ test('disconnecting an MCP client cancels the outbound request and releases its 
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
   }finally{app.server.closeAllConnections();await app.close();}
 });
+
+test('revoking a session or suspending an account stops an active chat stream',async()=>{
+  for(const mode of ['logout-all','suspend']){
+    const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+    const db=openDatabase(':memory:');let upstream,onAbort;
+    const aborted=new Promise(resolve=>{onAbort=resolve;});
+    const app=buildApp(db,{providerStream:async(_endpoint,{signal})=>{
+      upstream=new PassThrough();signal.addEventListener('abort',()=>{upstream.destroy();onAbort();},{once:true});
+      setImmediate(()=>upstream.write('data: partial\n\n'));return upstream;
+    }});
+    try{
+      const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+      const session=issueSession(db,user.id),otherSession=issueSession(db,user.id),adminSession=issueSession(db,admin.id);
+      db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Provider','https://example.com/chat',encryptCredential('key','provider'));
+      db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','example');
+      await app.listen({host:'127.0.0.1',port:0});
+      const response=await fetch(`http://127.0.0.1:${app.server.address().port}/api/chat/completions`,{method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1'},body:JSON.stringify({model:'model',messages:[{role:'user',content:'hello'}]})});
+      assert.equal(response.status,200);const reader=response.body.getReader();await reader.read();
+      const action=mode==='logout-all'?{method:'POST',url:'/api/auth/logout-all',headers:{cookie:`watcher_session=${otherSession}`,'x-watcher-request':'1'}}:{method:'PATCH',url:`/api/admin/users/${user.id}`,headers:{cookie:`watcher_session=${adminSession}`,'x-watcher-request':'1'},payload:{suspended:true}};
+      assert.ok([200,204].includes((await app.inject(action)).statusCode));
+      await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Revoked stream was not cancelled')),4000))]);
+      assert.equal(upstream.destroyed,true);await reader.cancel().catch(()=>{});
+    }finally{app.server.closeAllConnections();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+  }
+});

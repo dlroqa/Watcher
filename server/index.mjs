@@ -487,7 +487,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return {used,limit,resetsAt};
   });
   app.post('/api/chat/completions',async(request,reply)=>{
-    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
     if(!user) return reply.code(401).send({error:'Authentication required'});
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
@@ -502,14 +502,22 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);
-    let upstream;
+    let upstream,bounded;
+    const checkSession=()=>{
+      let active=false;try{active=sessionUser(db,token)?.id===user.id;}catch{}
+      if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session revoked'));}
+    };
+    const timer=setInterval(checkSession,1000);timer.unref();
+    const cleanup=()=>{clearInterval(timer);reply.raw.removeListener('close',cancel);};
     const providerBody={model:selected.model_id,messages,stream:true};
     if(selected.output_limit_parameter!=='none')providerBody[selected.output_limit_parameter]=getSetting('max_output_tokens',2048);
-    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:providerBody});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
+    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:providerBody});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
+    checkSession();
+    if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;
-    const bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
+    bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
     upstream.on('error',error=>bounded.destroy(error));
-    bounded.on('close',()=>{controller.abort(); upstream.destroy();});
+    bounded.on('close',()=>{cleanup();controller.abort();upstream.destroy();});
     reply.header('content-type','text/event-stream; charset=utf-8').header('cache-control','no-store');
     return reply.send(upstream.pipe(bounded));
   });
