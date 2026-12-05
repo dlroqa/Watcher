@@ -23,6 +23,24 @@ function cookie(value,maxAge) {
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
   const dummyHash=hashPassword(randomUUID());
+  app.addHook('onRequest',async(request,reply)=>{
+    if(!request.url.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(request.method))return;
+    const origin=request.headers.origin,site=request.headers['sec-fetch-site'];
+    if(site&&site!=='same-origin'&&site!=='none') return reply.code(403).send({error:'Cross-origin request denied'});
+    if(origin){
+      try {
+        const parsed=new URL(origin);
+        if(!['http:','https:'].includes(parsed.protocol)||parsed.origin!==origin||parsed.host.toLowerCase()!==(request.headers.host||'').toLowerCase()) throw new Error('Origin mismatch');
+      } catch {return reply.code(403).send({error:'Cross-origin request denied'});}
+    }
+  });
+  app.addHook('onSend',async(request,reply,payload)=>{
+    reply.header('x-content-type-options','nosniff');
+    reply.header('referrer-policy','no-referrer');
+    reply.header('content-security-policy',"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
+    if(request.url.startsWith('/api/')) reply.header('cache-control','no-store');
+    return payload;
+  });
   app.get('/',async(_request,reply)=>{
     try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
     catch(error){if(error.code==='ENOENT') return reply.code(503).send({error:'Web interface has not been built'});throw error;}
