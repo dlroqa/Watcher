@@ -11,3 +11,9 @@ test('stream parser rejects truncated and error streams',async()=>{
   await assert.rejects(readChatStream(stream(['data: {"choices":[]}\n\n']),()=>{}),/before completion/);
   await assert.rejects(readChatStream(stream(['data: {"error":{"message":"bad"}}\n\n']),()=>{}),/stream error/);
 });
+test('a malformed event cancels the remaining stream',async()=>{
+  let cancelled=false;
+  const source=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('data: not-json\n\n'));},cancel(){cancelled=true;}});
+  await assert.rejects(readChatStream(source,()=>{}));
+  assert.equal(cancelled,true);
+});

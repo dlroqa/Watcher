@@ -1,5 +1,5 @@
 /**
- * @param {{format:string,version:number,conversations:Array<{title:string,updated:number,messages:Array<{role:string,content:string}>}>}} data
+ * @param {{format:string,version:number,conversations:Array<{title:string,updated:number,messages:Array<{role:string,content:string,status?:string}>}>}} data
  * @param {string} userId
  * @param {()=>string} makeId
  */
@@ -9,7 +9,8 @@ export function validateImport(data,userId,makeId=()=>crypto.randomUUID()){
     if(!chat||typeof chat.title!=='string'||chat.title.length>200||!Number.isFinite(chat.updated)||!Array.isArray(chat.messages)||chat.messages.length>1000) throw new Error('The export contains an invalid conversation.');
     const messages=chat.messages.map(message=>{
       if(!message||!['user','assistant'].includes(message.role)||typeof message.content!=='string'||message.content.length>2*1024*1024) throw new Error('The export contains an invalid message.');
-      return {role:message.role,content:message.content};
+      if(message.status!==undefined&&(message.role!=='assistant'||message.status!=='incomplete')) throw new Error('The export contains an invalid message status.');
+      return {role:message.role,content:message.content,...(message.status?{status:message.status}:{})};
     });
     return {id:makeId(),userId,title:chat.title,updated:chat.updated,messages};
   });

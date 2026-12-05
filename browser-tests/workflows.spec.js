@@ -22,6 +22,14 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Add excerpt to draft'}).click();
   await expect(page.getByLabel('Message')).toHaveValue(/Existing draft[\s\S]*A browser test question/);
   await expect(page.getByText('Conversation excerpt added to your draft. Review it before sending.')).toBeVisible();
+  await page.getByRole('button',{name:'New conversation'}).click();
+  await page.getByLabel('Message').fill('Interrupted example');
+  await page.getByRole('button',{name:'Send'}).click();
+  await expect(page.getByText('Partial response')).toBeVisible();
+  await expect(page.getByText('Response incomplete')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByLabel('Message').fill('Private unfinished draft');
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
@@ -57,6 +65,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
   await login(page,'browseradmin');
+  await page.getByRole('button',{name:'A browser test question'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
 });
 test('administrator creates an account through the interface',async({page},testInfo)=>{

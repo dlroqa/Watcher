@@ -22,5 +22,5 @@ export async function readChatStream(stream,onText){
     }
     if(!complete)throw new Error('The response ended before completion.');
     return answer;
-  } finally {if(complete) await reader.cancel().catch(()=>{});reader.releaseLock();}
+  } finally {await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
