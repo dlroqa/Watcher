@@ -10,6 +10,11 @@ test('MCP schemas validate 2020-12 and draft-07 without changing arguments',asyn
   assert.equal(await validateMcpArguments({...schema,$schema:'http://json-schema.org/draft-07/schema#'},{name:'ok'}),'valid');
   assert.equal(await validateMcpArguments({$schema:'https://example.com/schema',type:'object'},{}),'unsupported');
   assert.equal(await validateMcpArguments({$ref:'https://example.com/schema'},{}),'unsupported');
+  const email={type:'object',properties:{address:{type:'string',format:'email'}}};
+  assert.equal(await validateMcpArguments(email,{address:'person@example.com'}),'valid');
+  assert.equal(await validateMcpArguments(email,{address:'not-an-email'}),'invalid');
+  assert.equal(await validateMcpArguments({type:'object',properties:{value:{type:'string',format:'unknown-format'}}},{value:'anything'}),'unsupported');
+  assert.equal(await validateMcpArguments({type:'object',unknownConstraint:true},{}),'unsupported');
 });
 test('expensive schemas cannot block the main server thread',async()=>{
   const schema={type:'object',properties:{value:{type:'string',pattern:'^(a+)+$'}}};
