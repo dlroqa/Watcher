@@ -3,6 +3,7 @@ import {openDatabase} from './database.mjs';
 import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
+import {createOpenAIProvider} from './openai-provider.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -60,6 +61,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
   const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
   const connectors=connectorRegistry;
+  const inferenceProvider=createOpenAIProvider(providerStream);
   let activeMcpChecks=0;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
@@ -520,9 +522,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     };
     const timer=setInterval(checkSession,1000);timer.unref();
     const cleanup=()=>{clearInterval(timer);reply.raw.removeListener('close',cancel);};
-    const providerBody={model:selected.model_id,messages,stream:true};
-    if(selected.output_limit_parameter!=='none')providerBody[selected.output_limit_parameter]=getSetting('max_output_tokens',2048);
-    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:providerBody});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
+    try {upstream=await inferenceProvider.stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;
