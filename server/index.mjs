@@ -4,6 +4,7 @@ import {createUser, hashPassword, issueSession, revokeSession, sessionUser, veri
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
+import {createConnectorCatalog} from './connectors.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -22,6 +23,7 @@ function cookie(value,maxAge) {
 }
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
+  const connectors=createConnectorCatalog();
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
     if(!request.url.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(request.method))return;
@@ -130,6 +132,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
   app.get('/api/admin/invitations',{preHandler:admin},async(_request,reply)=>{
     reply.header('cache-control','no-store');
     return {invitations:db.prepare('SELECT i.id,i.expires_at,u.username AS created_by FROM invitations i JOIN users u ON u.id=i.created_by WHERE i.used_at IS NULL AND i.expires_at>? AND i.id NOT IN (SELECT invitation_id FROM invitation_revocations) ORDER BY i.expires_at DESC').all(Date.now())};

@@ -36,6 +36,8 @@ test('administrator creates an account through the interface',async({page},testI
   await login(page,'browseradmin');
   await page.getByRole('button',{name:'Administration'}).click();
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
+  await expect(page.getByText('server · not implemented')).toBeVisible();
   await page.getByRole('button',{name:'Disable model'}).click();
   await expect(page.getByText('Model disabled.')).toBeVisible();
   await page.getByRole('button',{name:'Enable model'}).click();

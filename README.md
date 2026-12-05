@@ -31,6 +31,8 @@ React/TypeScript WebUI, Fastify gateway, SQLite WAL, invited accounts, secure se
 ## Expansion
 Keyword recall and remote MCP first; local semantic embeddings and encrypted vault next; advanced memory consolidation and native Memorilla research later. Native latent tokens require compatible inference infrastructure and cannot be sent as ordinary text to arbitrary APIs.
 
+The administration screen shows the planned remote MCP connector as not implemented. It has no execution endpoint or adapter; do not treat the catalog as a working MCP integration.
+
 ## Privacy
 No persistent server-side conversation archive. Active prompts and selected context are visible to the gateway and inference provider. Never commit credentials. Public deployment requires authentication, isolation, quotas, secret protection and migration tests.
 
