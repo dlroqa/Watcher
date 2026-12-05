@@ -110,7 +110,7 @@ test('administrator can register an operator-configured local provider',async({p
   await expect(page.getByLabel(`New credential for ${name}`)).toHaveCount(0);
   await page.getByLabel(`Model ID for ${name}`).fill('fixture-local');
   await page.getByLabel(`Model ID for ${name}`).locator('..').getByRole('button',{name:'Add model'}).click();
-  await expect(page.getByText('fixture-local',{exact:true})).toBeVisible();
+  await expect(page.locator('.provider').filter({has:page.getByText(name,{exact:true})}).getByText('fixture-local',{exact:true})).toBeVisible();
 });
 test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');
@@ -168,7 +168,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('URL for Test provider').fill(`https://example.com/${testInfo.project.name}/chat`);
   await page.getByRole('button',{name:'Save provider details'}).click();
   await expect(page.getByText('Provider details saved. A changed URL disables the provider.')).toBeVisible();
-  await page.getByRole('button',{name:'Enable',exact:true}).click();
+  await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Enable',exact:true}).click();
   await expect(page.getByText('Provider enabled.')).toBeVisible();
   await page.getByLabel('Output limit field for Test provider').selectOption('max_completion_tokens');
   await expect(page.getByText('Provider output field updated.')).toBeVisible();
