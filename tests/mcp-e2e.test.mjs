@@ -50,6 +50,14 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     releaseList();
     assert.equal((await pending).statusCode,404);
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
+    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
+    const waitingAgain=new Promise(resolve=>{notifyList=resolve;});
+    const pendingAgain=app.inject({method:'POST',url:call,headers:userHeaders,payload});
+    await waitingAgain;
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/mcp-connections/${id}/credential`,headers:adminHeaders,payload:{credential:'replacement-key'}})).statusCode,204);
+    releaseList();
+    assert.equal((await pendingAgain).statusCode,404);
+    assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
   }finally{
     if(app)await app.close();
     if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

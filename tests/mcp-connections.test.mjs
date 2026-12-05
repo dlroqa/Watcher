@@ -65,6 +65,16 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,row.credential_ciphertext);
     rotateProviderKey(db,oldKey,newKey);
     assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`,newKey),'sensitive-token');
+    process.env.WATCHER_SECRET_KEY=newKey;
+    const credentialUrl=`${url}/${id}/credential`;
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:headers(user.id),payload:{credential:'unauthorized'}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:'bad\nvalue'}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:'new-token'}})).statusCode,204);
+    assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`,newKey),'new-token');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=? AND user_id=?').get(id,user.id).n,1);
+    assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).body.includes('new-token'),false);
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:null}})).statusCode,204);
+    assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,null);
     assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:headers(user.id)})).statusCode,403);
     assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:adminHeaders})).statusCode,204);
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=?').get(id).n,0);

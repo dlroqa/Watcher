@@ -64,6 +64,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('MCP connection saved.')).toBeVisible();
   await expect(page.getByLabel('MCP bearer token')).toHaveValue('');
   await expect(page.getByText(connectionName,{exact:true})).toBeVisible();
+  await page.getByText('Manage bearer token',{exact:true}).click();
+  await page.getByLabel(`New MCP token for ${connectionName}`).fill('replacement-fixture-token');
+  await page.getByRole('button',{name:'Replace token'}).click();
+  await expect(page.getByText('MCP token replaced.')).toBeVisible();
+  await expect(page.getByLabel(`New MCP token for ${connectionName}`)).toHaveValue('');
   await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
   await page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})}).getByText('Account access',{exact:true}).click();

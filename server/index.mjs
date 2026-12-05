@@ -196,6 +196,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.put('/api/admin/mcp-connections/:id/credential',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(body.credential!==null&&(typeof body.credential!=='string'||!body.credential||body.credential.length>4096||/[\r\n]/.test(body.credential))))return reply.code(400).send({error:'Invalid credential'});
+    let ciphertext=null;
+    if(body.credential!==null){try{ciphertext=encryptCredential(body.credential,`mcp:${request.params.id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run(ciphertext,request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.credential:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/mcp-connections/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(request.params.id))return reply.code(404).send({error:'Connection not found'});
     return {grants:db.prepare('SELECT u.id,u.username FROM mcp_grants g JOIN users u ON u.id=g.user_id WHERE g.connection_id=? ORDER BY u.username').all(request.params.id)};
@@ -255,7 +268,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
       await client.initialize(controller.signal);
       const tools=await client.listTools(controller.signal);
-      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      const current=getConnection();
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
       return {tools:tools.map(mcpReview)};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);activeMcpChecks--;}
@@ -289,9 +303,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const tool=tools.find(tool=>tool.name===body.name);
       if(!tool)return reply.code(404).send({error:'Tool unavailable'});
       if(mcpReview(tool).reviewHash!==body.reviewHash)return reply.code(409).send({error:'Tool details changed. Discover and review the tool again.'});
-      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      const current=getConnection();
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
       const result=await client.callTool(body.name,body.arguments,controller.signal);
-      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      const after=getConnection();
+      if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
       return {result};
     }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
     finally{clearTimeout(timer);activeMcpChecks--;}
