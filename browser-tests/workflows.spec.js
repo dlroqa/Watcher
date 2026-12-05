@@ -46,6 +46,9 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Account created.')).toBeVisible();
   await expect(page.getByText(username,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Generate invitation'}).click();
+  await page.getByRole('button',{name:'Revoke'}).click();
+  await expect(page.getByText('No pending invitations.')).toBeVisible();
+  await page.getByRole('button',{name:'Generate invitation'}).click();
   const token=await page.getByLabel('Invitation code (shown once)').inputValue();
   await page.getByRole('button',{name:'Back to chat'}).click();
   await page.getByRole('button',{name:'Sign out'}).click();

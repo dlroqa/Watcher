@@ -14,9 +14,12 @@ function ModelList({providerId,revision,run,working}){
   return <div className="model-list">{error&&<p className="error" role="alert">{error}</p>}{models.length===0&&!error&&<p className="muted">No models registered.</p>}{models.map(m=><div className="admin-row" key={m.id}><div><strong>{m.model_id}</strong><small>{m.enabled?'enabled':'disabled'}</small></div><button disabled={working} onClick={()=>run(()=>call(`/api/admin/providers/${providerId}/models/${m.id}`,'PATCH',{enabled:!m.enabled}),m.enabled?'Model disabled.':'Model enabled.')}>{m.enabled?'Disable model':'Enable model'}</button></div>)}</div>;
 }
 function Invitation(){
-  const [result,setResult]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  async function create(){setBusy(true);setError('');setResult(null);try{setResult(await call('/api/admin/invitations','POST',{}));}catch(e){setError(e.message);}finally{setBusy(false);}}
-  return <div className="invitation"><h3>Invite a user</h3><p className="muted">Create a single-use code valid for 24 hours. Share it privately; anyone with the code can use it.</p><button type="button" disabled={busy} onClick={create}>Generate invitation</button>{result&&<label>Invitation code (shown once)<input readOnly value={result.token} onFocus={e=>e.target.select()} /></label>}{error&&<p className="error" role="alert">{error}</p>}</div>;
+  const [result,setResult]=useState(null),[pending,setPending]=useState([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  async function refresh(){setPending((await call('/api/admin/invitations')).invitations);}
+  useEffect(()=>{refresh().catch(e=>setError(e.message));},[]);
+  async function create(){setBusy(true);setError('');setResult(null);try{setResult(await call('/api/admin/invitations','POST',{}));await refresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
+  async function revoke(id){setBusy(true);setError('');try{await call(`/api/admin/invitations/${id}/revoke`,'POST',{});if(result?.id===id)setResult(null);await refresh();}catch(e){setError(e.message);}finally{setBusy(false);}}
+  return <div className="invitation"><h3>Invite a user</h3><p className="muted">Create a single-use code valid for 24 hours. Share it privately; anyone with the code can use it.</p><button type="button" disabled={busy} onClick={create}>Generate invitation</button>{result&&<label>Invitation code (shown once)<input readOnly value={result.token} onFocus={e=>e.target.select()} /></label>}{error&&<p className="error" role="alert">{error}</p>}<h3>Pending invitations</h3>{pending.length===0?<p className="muted">No pending invitations.</p>:pending.map(i=><div className="admin-row" key={i.id}><div><strong>Invitation {i.id.slice(0,8)}</strong><small>Created by {i.created_by} · Expires {new Date(i.expires_at).toLocaleString()}</small></div><button type="button" disabled={busy} onClick={()=>revoke(i.id)}>Revoke</button></div>)}</div>;
 }
 export default function Admin({onBack}){
   const [users,setUsers]=useState([]),[providers,setProviders]=useState([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(false);

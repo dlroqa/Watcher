@@ -17,9 +17,11 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS auth_limits(bucket TEXT NOT NULL, subject TEXT NOT NULL, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(bucket,subject));
   CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(expires_at);
   CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL, used_at INTEGER);
+  CREATE TABLE IF NOT EXISTS invitation_revocations(invitation_id TEXT PRIMARY KEY REFERENCES invitations(id), revoked_by TEXT NOT NULL REFERENCES users(id), revoked_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
   INSERT OR IGNORE INTO schema_migrations VALUES(2);
   INSERT OR IGNORE INTO schema_migrations VALUES(3);
+  INSERT OR IGNORE INTO schema_migrations VALUES(4);
   COMMIT;`);
   return db;
 }

@@ -59,11 +59,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const {token,username,password}=request.body||{};
     if(typeof token!=='string'||! /^[a-f0-9]{64}$/.test(token)||typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256) return reply.code(400).send({error:'Invalid registration'});
     const tokenHash=createHash('sha256').update(token).digest('hex');
-    if(!db.prepare('SELECT id FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>?').get(tokenHash,Date.now())) return reply.code(400).send({error:'Invitation is invalid or expired'});
+    if(!db.prepare('SELECT id FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations)').get(tokenHash,Date.now())) return reply.code(400).send({error:'Invitation is invalid or expired'});
     const hash=await hashPassword(password),id=randomUUID(),now=Date.now();
     db.exec('BEGIN IMMEDIATE');
     try {
-      const invitation=db.prepare('UPDATE invitations SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? RETURNING id').get(now,tokenHash,now);
+      const invitation=db.prepare('UPDATE invitations SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations) RETURNING id').get(now,tokenHash,now);
       if(!invitation){db.exec('ROLLBACK');return reply.code(400).send({error:'Invitation is invalid or expired'});}
       if(db.prepare('SELECT id FROM users WHERE username=?').get(username.toLowerCase())){db.exec('ROLLBACK');return reply.code(409).send({error:'Username already exists'});}
       db.prepare("INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,'user')").run(id,username.toLowerCase(),hash);
@@ -112,6 +112,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.get('/api/admin/invitations',{preHandler:admin},async(_request,reply)=>{
+    reply.header('cache-control','no-store');
+    return {invitations:db.prepare('SELECT i.id,i.expires_at,u.username AS created_by FROM invitations i JOIN users u ON u.id=i.created_by WHERE i.used_at IS NULL AND i.expires_at>? AND i.id NOT IN (SELECT invitation_id FROM invitation_revocations) ORDER BY i.expires_at DESC').all(Date.now())};
+  });
+  app.post('/api/admin/invitations/:id/revoke',{preHandler:admin},async(request,reply)=>{
+    const now=Date.now();db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('INSERT INTO invitation_revocations(invitation_id,revoked_by,revoked_at) SELECT id,?,? FROM invitations WHERE id=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations)').run(request.adminUser.id,now,request.params.id,now);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Pending invitation not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`invitation.revoke:${request.params.id}`,now);
+      db.exec('COMMIT');return reply.code(204).send();
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.post('/api/admin/invitations',{preHandler:admin},async(request,reply)=>{
     const token=randomBytes(32).toString('hex'),id=randomUUID(),expiresAt=Date.now()+86400000;
     db.exec('BEGIN IMMEDIATE');
@@ -120,7 +133,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`invitation.create:${id}`,Date.now());
       db.exec('COMMIT');
     } catch(error){db.exec('ROLLBACK');throw error;}
-    return reply.header('cache-control','no-store').code(201).send({token,expiresAt});
+    return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:Number(db.prepare("SELECT value FROM settings WHERE key='daily_request_limit'").get()?.value??100)}));
   app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
