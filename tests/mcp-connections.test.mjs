@@ -33,7 +33,7 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
     assert.deepEqual(transportOptions,{endpoint:'https://example.com/mcp',credential:'sensitive-token'});
     const grantUrl=`${url}/${id}/grants/${user.id}`,grantsUrl=`${url}/${id}/grants`;
-    const userUrl='/api/mcp-connections',discoverUrl=`${userUrl}/${id}/tools`,callUrl=`${userUrl}/${id}/call`,payload={name:'test_tool',arguments:{value:'test'}};
+    const userUrl='/api/mcp-connections',discoverUrl=`${userUrl}/${id}/tools`,callUrl=`${userUrl}/${id}/call`,payload={name:'test_tool',arguments:{value:'test'},reviewHash:'0'.repeat(64)};
     assert.equal((await app.inject({method:'GET',url:userUrl})).statusCode,401);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[]);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
@@ -42,7 +42,10 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[{id,name:'Remote'}]);
-    assert.deepEqual((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json(),{tools:[{name:'test_tool'}]});
+    const reviewed=(await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json().tools[0];
+    assert.equal(reviewed.name,'test_tool');assert.equal(reviewed.description,'untrusted');assert.deepEqual(reviewed.inputSchema,{type:'object'});
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,409);
+    payload.reviewHash=reviewed.reviewHash;
     assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,name:'unknown'}})).statusCode,404);
     const called=await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload});
     assert.equal(called.statusCode,200);assert.equal(called.json().result.content[0].text,'fixture result');

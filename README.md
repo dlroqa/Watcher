@@ -58,6 +58,8 @@ Administrators can prepare remote connection records in the administration scree
 
 Administrators can also set per-account permissions on each connection. Granted users can see the connection name and explicitly discover its tool names; discovery contacts the configured server with its saved credential. Suspending an account removes its permissions, and deleting a connection removes its permissions. Execution checks these permissions again immediately before the remote call. Tool results and arguments are not added to chat automatically.
 
+The manual tool screen shows the description and input schema supplied by the remote server. This information is untrusted, and Watcher does not validate arguments against the schema. If the description or schema changes after discovery, the call is rejected and the user must discover and review it again. A server may still change its behavior independently of its published description.
+
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
 
 The server includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable connectors; suspending an account removes its grants. Authorization is checked when execution starts, so revocation does not stop work already running. No external connector execution route is exposed.

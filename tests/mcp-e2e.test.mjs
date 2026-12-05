@@ -10,6 +10,7 @@ import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {createMcpTransport} from '../server/mcp-transport.mjs';
+import {createHash} from 'node:crypto';
 
 test('MCP calls use the HTTPS transport and stop if access is revoked during discovery',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-mcp-e2e-'));let server,app;
@@ -34,7 +35,8 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     const created=await app.inject({method:'POST',url:'/api/admin/mcp-connections',headers:adminHeaders,payload:{name:'Fixture',endpoint,credential:'fixture-key'}});
     assert.equal(created.statusCode,201);const id=created.json().connection.id,grant=`/api/admin/mcp-connections/${id}/grants/${user.id}`,call=`/api/mcp-connections/${id}/call`;
     await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
-    const payload={name:'lookup',arguments:{query:'example'}};
+    const review={name:'lookup',description:'',inputSchema:{type:'object'}};
+    const payload={name:'lookup',arguments:{query:'example'},reviewHash:createHash('sha256').update(JSON.stringify(review)).digest('hex')};
     const success=await app.inject({method:'POST',url:call,headers:userHeaders,payload});
     assert.equal(success.statusCode,200);assert.equal(success.json().result.content[0].text,'fixture result');
     assert.deepEqual(seen.map(item=>item.method),['initialize','notifications/initialized','tools/list','tools/call']);

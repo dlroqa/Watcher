@@ -30,6 +30,12 @@ function providerDetails(name,endpoint){
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
   return {name:name.trim(),endpoint:url.href};
 }
+function mcpReview(tool){
+  const description=typeof tool.description==='string'?tool.description:'';
+  if(description.length>2000||Buffer.byteLength(JSON.stringify(tool.inputSchema))>16384)throw new Error('MCP tool information exceeds review limits');
+  const review={name:tool.name,description,inputSchema:tool.inputSchema};
+  return {...review,reviewHash:createHash('sha256').update(JSON.stringify(review)).digest('hex')};
+}
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
@@ -250,7 +256,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       await client.initialize(controller.signal);
       const tools=await client.listTools(controller.signal);
       if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
-      return {tools:tools.map(tool=>({name:tool.name}))};
+      return {tools:tools.map(mcpReview)};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);activeMcpChecks--;}
   });
@@ -259,7 +265,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!user)return reply.code(401).send({error:'Authentication required'});
     if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments','reviewHash'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||typeof body.reviewHash!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewHash)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
     const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
@@ -280,7 +286,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
       await client.initialize(controller.signal);
       const tools=await client.listTools(controller.signal);
-      if(!tools.some(tool=>tool.name===body.name))return reply.code(404).send({error:'Tool unavailable'});
+      const tool=tools.find(tool=>tool.name===body.name);
+      if(!tool)return reply.code(404).send({error:'Tool unavailable'});
+      if(mcpReview(tool).reviewHash!==body.reviewHash)return reply.code(409).send({error:'Tool details changed. Discover and review the tool again.'});
       if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
       const result=await client.callTool(body.name,body.arguments,controller.signal);
       if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});

@@ -76,6 +76,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'MCP connections'}).click();
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
+  await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
   await page.getByLabel('Tool arguments').fill('{"input":"synthetic"}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
