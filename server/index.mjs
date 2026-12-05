@@ -43,7 +43,7 @@ function cancelOnDisconnect(reply,controller){
   reply.raw.once('close',onClose);
   return ()=>reply.raw.removeListener('close',onClose);
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
@@ -87,16 +87,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const {username,password}=request.body||{};
     if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
     const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
-    const valid=await verifyPassword(password,user?.password_hash||await dummyHash);
-    if(!user||user.suspended||!valid||!db.prepare('SELECT id FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
-    if(user.password_hash.startsWith('scrypt:')) {
-      const upgraded=await hashPassword(password);
-      const result=db.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND suspended=0').run(upgraded,user.id,user.password_hash);
-      if(!result.changes) return reply.code(409).send({error:'Account changed; try again'});
-    }
-    const token=issueSession(db,user.id);
+    const valid=await passwordVerifier(password,user?.password_hash||await dummyHash);
+    if(!user||user.suspended||!valid)return reply.code(401).send({error:'Invalid credentials'});
+    const upgraded=user.password_hash.startsWith('scrypt:')?await passwordHasher(password):null;
+    let token,current;
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      current=db.prepare('SELECT id,username,role FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash);
+      if(!current){db.exec('ROLLBACK');return reply.code(401).send({error:'Invalid credentials'});}
+      if(upgraded)db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(upgraded,user.id);
+      token=issueSession(db,user.id);
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
     reply.header('set-cookie',cookie(token,86400));
-    return {user:{id:user.id,username:user.username,role:user.role}};
+    return {user:current};
   });
   app.post('/api/auth/register',async(request,reply)=>{
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
@@ -119,7 +123,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/auth/me',async(request,reply)=>{
-    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
     if(!user) return reply.code(401).send({error:'Authentication required'});
     return {user};
   });
@@ -131,17 +135,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/auth/password',async(request,reply)=>{
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
-    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
     if(!user) return reply.code(401).send({error:'Authentication required'});
     const retry=consumeAuthAttempt(db,'password',user.id);
     if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {currentPassword,newPassword}=request.body||{};
     if(typeof currentPassword!=='string'||typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256) return reply.code(400).send({error:'Invalid password'});
     const stored=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
-    if(!await verifyPassword(currentPassword,stored.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
-    const hash=await hashPassword(newPassword);
+    if(!await passwordVerifier(currentPassword,stored.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
+    const hash=await passwordHasher(newPassword);
     db.exec('BEGIN IMMEDIATE');
     try {
+      if(sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(401).send({error:'Authentication required'});}
       const updated=db.prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND suspended=0').run(hash,user.id,stored.password_hash);
       if(!updated.changes){db.exec('ROLLBACK');return reply.code(409).send({error:'Account changed; try again'});}
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
@@ -526,9 +531,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
     const {username,password,role='user'}=request.body||{};
     if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
-    const user={id:randomUUID(),username:username.toLowerCase(),role},hash=await hashPassword(password);
+    const user={id:randomUUID(),username:username.toLowerCase(),role},hash=await passwordHasher(password);
     db.exec('BEGIN IMMEDIATE');
     try {
+      const current=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+      if(!current||current.id!==request.adminUser.id||current.role!=='admin'){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator required'});}
       db.prepare('INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)').run(user.id,user.username,hash,role);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.create:${user.id}`,Date.now());
       db.exec('COMMIT');
