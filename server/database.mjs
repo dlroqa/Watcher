@@ -17,6 +17,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
+  CREATE TABLE IF NOT EXISTS user_quotas(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, daily_request_limit INTEGER NOT NULL CHECK(daily_request_limit BETWEEN 1 AND 10000));
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS auth_limits(bucket TEXT NOT NULL, subject TEXT NOT NULL, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(bucket,subject));
   CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(expires_at);
@@ -28,6 +29,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(3);
   INSERT OR IGNORE INTO schema_migrations VALUES(4);
   INSERT OR IGNORE INTO schema_migrations VALUES(5);
+  INSERT OR IGNORE INTO schema_migrations VALUES(6);
   COMMIT;`);
   return db;
 }

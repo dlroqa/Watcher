@@ -23,6 +23,8 @@ Provider configuration requires `WATCHER_SECRET_KEY`, a randomly generated 32-by
 
 Administrators can also set the requested maximum output tokens from 1 to 8192 (default 2048). Watcher sends this as `max_tokens` to OpenAI-compatible providers; enforcement depends on the provider, and providers that do not accept this field may reject the request. Watcher separately caps the streamed response size.
 
+An administrator can override the daily request limit per account in the Accounts panel. Leaving an account's limit blank restores the instance default. A lower limit takes effect immediately against requests already counted that UTC day.
+
 To rotate the provider encryption key, first back up the database and old key, then stop every Watcher process using the database. Provide the old and new 64-character keys through `WATCHER_OLD_SECRET_KEY` and `WATCHER_NEW_SECRET_KEY` in a protected environment, and run `node server/rotate-key.mjs /path/to/watcher.sqlite`. After success, configure `WATCHER_SECRET_KEY` with the new key before restarting. The database updates all provider credentials in one transaction; a wrong key or corrupt credential rolls back the operation. Keep the old key with older backups, and protect both keys from shell history, logs and other users. The command does not itself stop running servers or change their configuration.
 
 ## Container development

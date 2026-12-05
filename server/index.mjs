@@ -131,7 +131,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.method!=='GET' && request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     request.adminUser=user;
   };
-  app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
+  app.put('/api/admin/users/:id/quota',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'dailyRequestLimit')||(body.dailyRequestLimit!==null&&(!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000)))return reply.code(400).send({error:'Invalid account limit'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM users WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Account not found'});}
+      if(body.dailyRequestLimit===null)db.prepare('DELETE FROM user_quotas WHERE user_id=?').run(request.params.id);
+      else db.prepare('INSERT INTO user_quotas(user_id,daily_request_limit) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET daily_request_limit=excluded.daily_request_limit').run(request.params.id,body.dailyRequestLimit);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.quota:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {dailyRequestLimit:body.dailyRequestLimit};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
@@ -240,7 +252,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let credential;
     try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
     const day=new Date().toISOString().slice(0,10);
-    const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
+    const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};

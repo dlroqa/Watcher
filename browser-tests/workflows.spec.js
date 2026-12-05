@@ -57,6 +57,10 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Maximum output tokens').fill('1024');
   await page.getByRole('button',{name:'Save limits'}).click();
   await expect(page.getByText('Usage limits saved.')).toBeVisible();
+  await page.getByLabel('Daily limit for browseruser').fill('75');
+  await page.locator('.account-settings').filter({hasText:'browseruser'}).getByRole('button',{name:'Save account limit'}).click();
+  await expect(page.getByText('Account limit updated.')).toBeVisible();
+  await expect(page.getByLabel('Daily limit for browseruser')).toHaveValue('75');
   await page.screenshot({path:testInfo.outputPath('administration.png'),fullPage:true});
   const username=`new-${testInfo.project.name}`;
   await page.getByLabel('Username').fill(username);

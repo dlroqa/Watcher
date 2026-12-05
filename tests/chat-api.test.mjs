@@ -40,6 +40,14 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     assert.equal((await app.inject({method:'PUT',url:'/api/admin/settings',headers:adminHeaders,payload:{dailyRequestLimit:1}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/settings',headers:adminHeaders})).json().dailyRequestLimit,1);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
+    const quotaUrl=`/api/admin/users/${user.id}/quota`;
+    assert.equal((await app.inject({method:'PUT',url:quotaUrl,headers,payload:{dailyRequestLimit:2}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:quotaUrl,headers:adminHeaders,payload:{dailyRequestLimit:0}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:quotaUrl,headers:adminHeaders,payload:{dailyRequestLimit:2}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
+    assert.equal((await app.inject({method:'PUT',url:quotaUrl,headers:adminHeaders,payload:{dailyRequestLimit:null}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
     assert.equal(sent.body.max_tokens,512);
   } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
