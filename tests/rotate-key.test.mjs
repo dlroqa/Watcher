@@ -35,3 +35,15 @@ test('key rotation refuses a newer schema before changing any credentials',()=>{
     assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='provider.key_rotation'").get().n,0);
   }finally{db.close();}
 });
+
+test('key rotation skips credential-free local providers',()=>{
+  const db=openDatabase(':memory:'),oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex');
+  try{
+    db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run('local','Local','local-socket','');
+    db.prepare('INSERT INTO local_providers(provider_id) VALUES(?)').run('local');
+    db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run('cloud','Cloud','https://example.com',encryptCredential('cloud-secret','cloud',oldKey));
+    assert.equal(rotateProviderKey(db,oldKey,newKey),1);
+    assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get('local').credential_ciphertext,'');
+    assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get('cloud').credential_ciphertext,'cloud',newKey),'cloud-secret');
+  }finally{db.close();}
+});

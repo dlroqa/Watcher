@@ -425,7 +425,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id ORDER BY p.name").all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id ORDER BY p.name").all()}));
   app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local provider endpoint is managed by the operator'});
     const body=request.body;
