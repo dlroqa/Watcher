@@ -120,3 +120,49 @@ jobs:
           name: browser-test-results
           path: test-results/
           if-no-files-found: ignore
+  package:
+    needs: [test, dependency-audit, mcp-sdk, container, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create versioned source package
+        id: archive
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]; then
+            echo 'Invalid package version' >&2
+            exit 1
+          fi
+          revision=$(git rev-parse HEAD)
+          name="watcher-${version}-${revision:0:12}"
+          mkdir -p package-output
+          git archive --format=tar.gz --prefix=watcher/ HEAD > "package-output/${name}.tar.gz"
+          (cd package-output && sha256sum "${name}.tar.gz" > "${name}.sha256")
+          printf 'version=%s\nrevision=%s\nstatus=pre-alpha\n' "$version" "$revision" > "package-output/${name}.txt"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Build and check the packaged source
+        env:
+          PACKAGE_NAME: ${{ steps.archive.outputs.name }}
+        run: |
+          (cd package-output && sha256sum --check "${PACKAGE_NAME}.sha256")
+          mkdir package-check
+          tar -xzf "package-output/${PACKAGE_NAME}.tar.gz" -C package-check
+          docker build -t watcher:package-check package-check/watcher
+          docker run -d --name watcher-package-check -p 127.0.0.1:3001:3000 watcher:package-check
+          trap 'docker rm -f watcher-package-check >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3001/api/health; then
+              curl --fail --silent http://127.0.0.1:3001/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker logs watcher-package-check
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: package-output/
+          if-no-files-found: error
+          retention-days: 14

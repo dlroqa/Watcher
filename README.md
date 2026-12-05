@@ -76,6 +76,8 @@ MCP discovery is limited to ten attempts per account per minute, separately from
 
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data.
 
+After the standard CI jobs pass, GitHub Actions creates a version-and-commit-named source archive, SHA-256 checksum and revision metadata as a workflow artifact. CI checks the checksum and builds and starts a container from the extracted archive. The artifact contains tracked source and deployment templates; it does not contain runtime credentials, database contents or a prebuilt image. It expires after 14 days and is a pre-alpha build artifact, not a release or deployment approval.
+
 The optional `external-mcp-smoke` Actions job runs on a push whose commit message contains `[external-mcp-check]`. It discovers and invokes the public Cloudflare documentation search tool with a fixed synthetic query, without credentials or user data. External availability and compatibility may change, and this check does not establish compatibility with other MCP services.
 
 The generic connector registry also includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable registry connectors; suspending an account removes its grants. This registry is separate from the manual MCP connection flow described above.
