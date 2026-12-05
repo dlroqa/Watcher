@@ -71,6 +71,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await login(page,'browseradmin');
   await page.getByRole('button',{name:'A browser test question'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'End all sessions'}).click();
+  await expect(page.getByText('All sessions ended. Sign in again.')).toBeVisible();
 });
 test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');

@@ -133,6 +133,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     reply.header('set-cookie',cookie('',0));
     return reply.code(204).send();
   });
+  app.post('/api/auth/logout-all',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    const token=cookies(request.headers.cookie)[sessionCookie];
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const user=sessionUser(db,token);
+      if(!user){db.exec('ROLLBACK');return reply.code(401).send({error:'Authentication required'});}
+      db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,'session.revoke_all',Date.now());
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+    reply.header('set-cookie',cookie('',0));
+    return reply.code(204).send();
+  });
   app.post('/api/auth/password',async(request,reply)=>{
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);

@@ -76,3 +76,20 @@ test('password change attempts are limited per account',async()=>{
     assert.equal((await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie}})).statusCode,200);
   } finally {await app.close();}
 });
+
+test('ending all sessions affects only the authenticated account',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const alice=await createUser(db,'alice','test-password-long'),bob=await createUser(db,'bob','another-password-long');
+    const {issueSession}=await import('../server/auth.mjs');
+    const first=issueSession(db,alice.id),second=issueSession(db,alice.id),other=issueSession(db,bob.id);
+    const cookie=token=>`watcher_session=${token}`;
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/logout-all',headers:{cookie:cookie(first)}})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/logout-all',headers:{'x-watcher-request':'1'}})).statusCode,401);
+    const response=await app.inject({method:'POST',url:'/api/auth/logout-all',headers:{cookie:cookie(first),'x-watcher-request':'1'}});
+    assert.equal(response.statusCode,204);assert.equal(response.cookies[0].value,'');
+    for(const token of [first,second])assert.equal((await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie:cookie(token)}})).statusCode,401);
+    assert.equal((await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie:cookie(other)}})).statusCode,200);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE actor_id=? AND action='session.revoke_all'").get(alice.id).n,1);
+  }finally{await app.close();}
+});
