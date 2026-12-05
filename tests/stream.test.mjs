@@ -11,6 +11,11 @@ test('stream parser rejects truncated and error streams',async()=>{
   await assert.rejects(readChatStream(stream(['data: {"choices":[]}\n\n']),()=>{}),/before completion/);
   await assert.rejects(readChatStream(stream(['data: {"error":{"message":"bad"}}\n\n']),()=>{}),/stream error/);
 });
+test('stream parser accepts CR, LF and split CRLF event boundaries',async()=>{
+  const values=[];
+  const result=await readChatStream(stream([': comment\rdata: {"choices":[{"delta":{"content":"A"}}]}\r\r','data: {"choices":[{"delta":{"content":"B"}}]}\r','\n\r','\ndata: [DONE]\r\r']),value=>values.push(value));
+  assert.equal(result,'AB');assert.deepEqual(values,['A','AB']);
+});
 test('stream parser waits for asynchronous checkpoints before completing',async()=>{
   let release,started;
   const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});

@@ -4,6 +4,17 @@ Status: **pre-alpha; not approved for public deployment**. This page records cur
 
 The preliminary [security review notes](SECURITY-REVIEW.md) record the current trust boundaries and limitations; deployment-specific review and approval remain outstanding.
 
+## Development and validation status
+
+| Track | Status |
+| --- | --- |
+| Application development | Active. Provider compatibility, model management, local inference, connectors, memory, administration and security can advance independently of deployment choices. |
+| Automated validation | GitHub Actions runs deterministic unit, browser, container, interoperability and packaging checks. Check the exact commit's run for its result. |
+| Live inference validation | Separate opt-in gate; a provider and model must be selected and configured securely before a live test. |
+| External service validation | The read-only Cloudflare documentation MCP smoke test is an opt-in reference check. Other services need their own validation before use. |
+| Deployment validation | Loopback and synthetic single-host staging are exercised in CI. Actual VPS configuration and recovery remain to be reviewed. |
+| Production release approval | Not approved. The release decisions below remain open; they do not block unrelated application development. |
+
 ## Implementation and evidence
 
 | Area | Current evidence | Still needed before release |

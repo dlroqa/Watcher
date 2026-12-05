@@ -1,0 +1,9 @@
+# Local inference investigation
+
+[Ollama's OpenAI compatibility documentation](https://docs.ollama.com/api/openai-compatibility) describes a local HTTP chat-completions endpoint. [llama.cpp's server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) also documents an OpenAI-compatible chat-completions route. Compatibility is partial and varies by engine and version; no real local engine has been validated by Watcher yet.
+
+Watcher currently accepts only HTTPS hostname endpoints that resolve to permitted public IPv4 addresses, pins the checked address, and does not follow redirects. Consequently, a typical loopback or private-network engine endpoint is intentionally rejected. Do not disable these checks or expose an unauthenticated engine publicly to work around this restriction.
+
+A future local adapter needs a distinct, explicit administrator-controlled trust boundary. Candidate designs include a tightly permissioned local Unix socket or a dedicated isolated proxy with authenticated, restricted access to one engine. Before implementation, establish how this works across host and container network namespaces, how the destination is bound to the approved engine rather than arbitrary internal services, and how the gateway preserves cancellation, deadlines, request and response limits, quotas, auditing and credential isolation. Redirects and DNS rebinding must remain constrained. Default public-provider behavior must remain unchanged.
+
+Validation should use deterministic fixtures for allowed and denied destinations, cross-service isolation, malformed responses, cancellation and resource limits; then run separately authorized compatibility checks against specific Ollama and llama.cpp versions. The design must account for local engines that do not require a bearer token. This investigation does not enable a local endpoint or claim compatibility.

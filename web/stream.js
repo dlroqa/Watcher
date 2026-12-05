@@ -3,14 +3,19 @@
  */
 export async function readChatStream(stream,onText){
   const reader=stream.getReader(),decoder=new TextDecoder();
-  let pending='',answer='',complete=false;
+  let pending='',answer='',complete=false,dataLines=[];
   try {
     while(!complete){
       const {value,done}=await reader.read();
       pending+=decoder.decode(value||new Uint8Array(),{stream:!done});
-      const events=pending.split(/\r?\n\r?\n/);pending=events.pop()??'';
-      for(const event of events){
-        const data=event.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).replace(/^ /,'')).join('\n');
+      while(true){
+        const index=pending.search(/[\r\n]/);
+        if(index<0||(!done&&pending[index]==='\r'&&index===pending.length-1))break;
+        const line=pending.slice(0,index),length=pending[index]==='\r'&&pending[index+1]==='\n'?2:1;
+        pending=pending.slice(index+length);
+        if(line){if(line==='data')dataLines.push('');else if(line.startsWith('data:'))dataLines.push(line.slice(5).replace(/^ /,''));continue;}
+        if(!dataLines.length)continue;
+        const data=dataLines.join('\n');dataLines=[];
         if(!data)continue;
         if(data==='[DONE]'){complete=true;break;}
         const parsed=JSON.parse(data);

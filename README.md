@@ -5,6 +5,8 @@ A local-first, self-hosted multi-user AI WebUI with SQLite, centralized administ
 ## Status
 Pre-alpha development; not production-ready.
 
+The [development and release gate](docs/RELEASE-GATE.md) tracks application work separately from live integrations, deployment validation and production approval. The [local inference investigation](docs/LOCAL-INFERENCE.md) describes the current security boundary and requirements for future local-engine support.
+
 For local development, install dependencies with `npm ci`, run `npm run build`, then run `node server/bootstrap-admin.mjs` in an interactive terminal to create the first administrator in an empty database. Set `WATCHER_DB_PATH` to choose a database path. Start the server with `npm start` and open `http://127.0.0.1:3000`. The chat interface stores conversations in the browser's IndexedDB, scoped by account ID; clearing browser data removes them. Administrators can list and create accounts and change roles or suspension through `/api/admin/users`; mutation requests must include `X-Watcher-Request: 1`. Suspending an account revokes its sessions, and the last active administrator cannot be suspended or demoted. Users can also end all existing sessions for their own account from the chat sidebar; sign-in attempts already being verified are invalidated and active chat streams are stopped when revocation is detected. A provider may already have received the request.
 
 New database files are created with owner-only permissions on Unix-like systems. Existing database file permissions are not changed automatically; check and restrict the database, its directory, backups, and SQLite sidecar files when upgrading an existing installation.
