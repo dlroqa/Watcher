@@ -86,14 +86,14 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {username,password}=request.body||{};
     if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
-    const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
+    const user=db.prepare('SELECT u.id,u.username,u.password_hash,u.role,u.suspended,COALESCE(e.epoch,0) AS auth_epoch FROM users u LEFT JOIN auth_epochs e ON e.user_id=u.id WHERE u.username=?').get(username.toLowerCase());
     const valid=await passwordVerifier(password,user?.password_hash||await dummyHash);
     if(!user||user.suspended||!valid)return reply.code(401).send({error:'Invalid credentials'});
     const upgraded=user.password_hash.startsWith('scrypt:')?await passwordHasher(password):null;
     let token,current;
     db.exec('BEGIN IMMEDIATE');
     try{
-      current=db.prepare('SELECT id,username,role FROM users WHERE id=? AND password_hash=? AND suspended=0').get(user.id,user.password_hash);
+      current=db.prepare('SELECT u.id,u.username,u.role FROM users u LEFT JOIN auth_epochs e ON e.user_id=u.id WHERE u.id=? AND u.password_hash=? AND u.suspended=0 AND COALESCE(e.epoch,0)=?').get(user.id,user.password_hash,user.auth_epoch);
       if(!current){db.exec('ROLLBACK');return reply.code(401).send({error:'Invalid credentials'});}
       if(upgraded)db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(upgraded,user.id);
       token=issueSession(db,user.id);
@@ -140,6 +140,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     try{
       const user=sessionUser(db,token);
       if(!user){db.exec('ROLLBACK');return reply.code(401).send({error:'Authentication required'});}
+      db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,'session.revoke_all',Date.now());
       db.exec('COMMIT');
@@ -573,7 +574,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
       }
       db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
-      if(suspended){db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
+      if(suspended){db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
       db.exec('COMMIT');
       return {user:{id:user.id,username:user.username,role,suspended}};

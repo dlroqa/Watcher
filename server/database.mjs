@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=11;
+export const CURRENT_SCHEMA_VERSION=12;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -23,6 +23,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','user')), suspended INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS auth_epochs(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
@@ -50,6 +51,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(9);
   INSERT OR IGNORE INTO schema_migrations VALUES(10);
   INSERT OR IGNORE INTO schema_migrations VALUES(11);
+  INSERT OR IGNORE INTO schema_migrations VALUES(12);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

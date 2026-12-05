@@ -43,3 +43,28 @@ test('account creation cannot complete after administrator privileges are revoke
     assert.equal((await pending).statusCode,403);assert.equal(db.prepare('SELECT count(*) AS n FROM users WHERE username=?').get('newuser').n,0);
   }finally{await app.close();}
 });
+
+test('ending all sessions prevents an already-verifying login from creating another session',async()=>{
+  const db=openDatabase(':memory:'),gate=barrier(true),app=buildApp(db,{passwordVerifier:gate.fn});
+  try{
+    const user=await createUser(db,'user','user-password-long'),token=issueSession(db,user.id);
+    const pending=app.inject({method:'POST',url:'/api/auth/login',headers:{'x-watcher-request':'1'},payload:{username:'user',password:'user-password-long'}});
+    await gate.started;
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/logout-all',headers:headers(token)})).statusCode,204);
+    gate.release();assert.equal((await pending).statusCode,401);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=?').get(user.id).n,0);
+  }finally{gate.release();await app.close();}
+});
+
+test('suspending and restoring an account invalidates an already-verifying login',async()=>{
+  const db=openDatabase(':memory:'),gate=barrier(true),app=buildApp(db,{passwordVerifier:gate.fn});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),token=issueSession(db,admin.id);
+    const pending=app.inject({method:'POST',url:'/api/auth/login',headers:{'x-watcher-request':'1'},payload:{username:'user',password:'user-password-long'}});
+    await gate.started;
+    assert.equal((await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:headers(token),payload:{suspended:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:headers(token),payload:{suspended:false}})).statusCode,200);
+    gate.release();assert.equal((await pending).statusCode,401);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE user_id=?').get(user.id).n,0);
+  }finally{gate.release();await app.close();}
+});

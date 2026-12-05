@@ -29,7 +29,7 @@ test('version 1 databases upgrade without losing accounts, sessions, providers o
     for(let i=0;i<2;i++){
       const db=openDatabase(path);
       try{
-        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,11);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,12);
         assert.equal(db.prepare('SELECT username FROM users WHERE id=?').get('user').username,'user');
         assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get('session').user_id,'user');
         assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get('user').requests,7);
