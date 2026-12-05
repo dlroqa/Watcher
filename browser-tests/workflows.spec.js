@@ -112,6 +112,13 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel(`Model ID for ${name}`).fill('fixture-local');
   await page.getByLabel(`Model ID for ${name}`).locator('..').getByRole('button',{name:'Add model'}).click();
   await expect(page.locator('.provider').filter({has:page.getByText(name,{exact:true})}).getByText('fixture-local',{exact:true})).toBeVisible();
+  const localCard=page.locator('.provider').filter({has:page.getByText(name,{exact:true})});
+  await localCard.getByRole('button',{name:'Enable',exact:true}).click();
+  await localCard.getByRole('button',{name:'Discover models'}).click();
+  await expect(localCard.getByText('discovered-local',{exact:true})).toBeVisible();
+  await localCard.getByRole('button',{name:'Add discovered model'}).click();
+  await expect(page.getByText('Model added.')).toBeVisible();
+  await localCard.getByRole('button',{name:'Disable',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · manual tools available')).toBeVisible();
   await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});

@@ -11,7 +11,7 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
     const parent=lstatSync(directory),socket=lstatSync(socketPath),uid=process.getuid?.();
     if(uid===undefined||!parent.isDirectory()||parent.uid!==uid||(parent.mode&0o077)!==0||!socket.isSocket()||socket.uid!==uid||(socket.mode&0o022)!==0||realpathSync(socketPath)!==socketPath)throw new Error('Local inference socket is not protected');
   }
-  return async function localStream({body,signal}){
+  async function localStream({body,signal}){
     const serialized=JSON.stringify(body);
     if(typeof serialized!=='string'||Buffer.byteLength(serialized)>131072)throw new Error('Local inference request exceeds limit');
     checkSocket();
@@ -32,5 +32,28 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
         req.end(serialized);
       });
     }catch(error){cleanup();throw error;}
+  }
+  // Optional discovery is restricted to the same operator-bound socket and
+  // fixed route; it cannot be redirected to another service or URL.
+  localStream.discover=async function({signal}={}){
+    checkSocket();
+    const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Local discovery cancelled'));
+    const timer=setTimeout(()=>controller.abort(new Error('Local discovery deadline exceeded')),Math.min(totalTimeoutMs,15000));
+    if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+    try{
+      const response=await new Promise((resolve,reject)=>{
+        const req=httpRequest({socketPath,path:'/v1/models',method:'GET',agent:false,headers:{accept:'application/json'},signal:controller.signal},resolve);
+        req.setTimeout(Math.min(timeoutMs,10000),()=>req.destroy(new Error('Local discovery timed out')));req.on('error',reject);req.end();
+      });
+      if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Local discovery unavailable');}
+      let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
+      for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Local discovery response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
+      const result=JSON.parse(text+decoder.decode());
+      if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new Error('Invalid model list');
+      const names=new Set();
+      for(const item of result.data){if(!item||typeof item.id!=='string'||!item.id.trim()||item.id.length>200||item.id!==item.id.trim())throw new Error('Invalid model list');names.add(item.id);if(names.size>100)throw new Error('Model limit exceeded');}
+      return [...names];
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   };
+  return localStream;
 }

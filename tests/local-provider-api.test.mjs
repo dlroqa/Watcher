@@ -12,7 +12,7 @@ import {acquireLocalLease,releaseLocalLease} from '../server/local-inference-lea
 
 test('administrator registers an operator-bound local provider without credentials',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-local-api-')),socket=join(dir,'engine.sock');let seen;
-  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: {"choices":[{"delta":{"content":"local"}}]}\n\ndata: [DONE]\n\n');});
+  const engine=createServer(async(req,res)=>{if(req.method==='GET'&&req.url==='/v1/models'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'},{id:'other'}]}));return;}let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: {"choices":[{"delta":{"content":"local"}}]}\n\ndata: [DONE]\n\n');});
   engine.listen(socket);await once(engine,'listening');const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:socket});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
@@ -21,12 +21,15 @@ test('administrator registers an operator-bound local provider without credentia
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local',endpoint:'http://127.0.0.1'}})).statusCode,400);
     const created=await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local'}});assert.equal(created.statusCode,201);
     const id=created.json().provider.id;
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:uh})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah})).statusCode,503);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers:ah,payload:{credential:'secret'}})).statusCode,409);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/details`,headers:ah,payload:{name:'Changed',endpoint:'https://example.com'}})).statusCode,409);
     const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers:ah,payload:{model:'fixture'}});const model=registered.json().model.id;
     const chat={method:'POST',url:'/api/chat/completions',headers:uh,payload:{model,messages:[{role:'user',content:'hello'}]}};
     assert.equal((await app.inject(chat)).statusCode,404);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
+    const discovery=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah});assert.equal(discovery.statusCode,200);assert.deepEqual(discovery.json().models,['fixture','other']);
     const result=await app.inject(chat);assert.equal(result.statusCode,200);assert.match(result.body,/local/);
     assert.equal(seen.url,'/v1/chat/completions');assert.equal(seen.authorization,undefined);assert.equal(seen.body.model,'fixture');
     assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);

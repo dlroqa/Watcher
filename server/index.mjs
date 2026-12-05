@@ -456,6 +456,26 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     return {models:db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id)};
   });
+  app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
+    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
+    const provider=db.prepare('SELECT p.id,p.enabled,l.provider_id IS NOT NULL AS is_local FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id WHERE p.id=?').get(request.params.id);
+    if(!provider)return reply.code(404).send({error:'Provider not found'});
+    if(!provider.is_local)return reply.code(501).send({error:'Discovery is not supported for this provider; add models manually'});
+    if(!provider.enabled||!localTransport)return reply.code(503).send({error:'Local provider is disabled or not configured'});
+    const retry=consumeAuthAttempt(db,'local-model-discovery',request.adminUser.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many discovery requests; try again later'});
+    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
+    const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
+    try{
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
+      const models=await localTransport.discover({signal:controller.signal});
+      const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+      const current=db.prepare('SELECT p.enabled FROM providers p JOIN local_providers l ON l.provider_id=p.id WHERE p.id=?').get(provider.id);
+      if(!user||user.id!==request.adminUser.id||user.role!=='admin'||!current?.enabled)return reply.code(403).send({error:'Administrator or provider access changed'});
+      return {models};
+    }catch{return reply.code(502).send({error:'Model discovery failed; add models manually'});}
+    finally{detach();releaseLocalLease(db,lease);}
+  });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
     if(typeof model!=='string'||!model.trim()||model.length>200) return reply.code(400).send({error:'Invalid model'});

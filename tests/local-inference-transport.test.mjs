@@ -34,3 +34,10 @@ test('local transport refuses redirects and propagates cancellation',async()=>{
     await assert.rejects(transport({body:{}}),/timed out|deadline/i);assert.equal(count,3);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
+
+test('model discovery rejects malformed and oversized responses',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-discovery-')),path=join(dir,'engine.sock');let calls=0;
+  const server=createServer((req,res)=>{assert.equal(req.url,'/v1/models');assert.equal(req.headers.authorization,undefined);res.writeHead(200,{'content-type':'application/json'});res.end(++calls===1?'not-json':JSON.stringify({data:[],padding:'x'.repeat(262145)}));});
+  try{server.listen(path);await once(server,'listening');const transport=createLocalInferenceTransport({socketPath:path});await assert.rejects(transport.discover());await assert.rejects(transport.discover(),/limit/);}
+  finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
