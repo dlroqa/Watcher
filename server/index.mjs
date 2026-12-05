@@ -43,6 +43,17 @@ function cancelOnDisconnect(reply,controller){
   reply.raw.once('close',onClose);
   return ()=>reply.raw.removeListener('close',onClose);
 }
+function watchMcpAccess(db,token,userId,connection,getConnection,controller){
+  const timer=setInterval(()=>{
+    try{
+      const user=sessionUser(db,token),current=getConnection();
+      if(user?.id===userId&&current&&current.endpoint===connection.endpoint&&current.credential_ciphertext===connection.credential_ciphertext)return;
+    }catch{}
+    controller.abort();
+  },1000);
+  timer.unref();
+  return ()=>clearInterval(timer);
+}
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
@@ -298,7 +309,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const lease=acquireMcpLease(db);
     if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller),stopWatching=watchMcpAccess(db,token,user.id,connection,getConnection,controller);let client;
     try{
       client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
       await client.initialize(controller.signal);
@@ -307,7 +318,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
       return {tools:tools.map(mcpReview)};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
-    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+    finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.post('/api/mcp-connections/:id/call',async(request,reply)=>{
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
@@ -332,7 +343,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const lease=acquireMcpLease(db);
     if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller),stopWatching=watchMcpAccess(db,token,user.id,connection,getConnection,controller);let client;
     try{
       client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
       await client.initialize(controller.signal);
@@ -350,7 +361,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
       return {result};
     }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
-    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+    finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});

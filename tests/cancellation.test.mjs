@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {request} from 'node:http';
 import {PassThrough} from 'node:stream';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {encryptCredential} from '../server/secrets.mjs';
@@ -80,6 +80,43 @@ test('revoking a session or suspending an account stops an active chat stream',a
       assert.ok([200,204].includes((await app.inject(action)).statusCode));
       await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Revoked stream was not cancelled')),4000))]);
       assert.equal(upstream.destroyed,true);await reader.cancel().catch(()=>{});
+    }finally{app.server.closeAllConnections();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+  }
+});
+
+test('revoking MCP access stops an active remote tool call', {timeout:30000}, async()=>{
+  for(const mode of ['session','grant','credential']){
+    const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+    const db=openDatabase(':memory:');let onStarted,onAborted,onClosed;
+    const started=new Promise(resolve=>{onStarted=resolve;}),aborted=new Promise(resolve=>{onAborted=resolve;}),closed=new Promise(resolve=>{onClosed=resolve;});
+    const tool={name:'demo',inputSchema:{type:'object'}};
+    const mcpTransportFactory=()=>({request:async(message,{signal})=>{
+      if(message.method==='tools/call'){
+        onStarted();return await new Promise((resolve,reject)=>{
+          if(signal.aborted){onAborted();reject(signal.reason);}
+          else signal.addEventListener('abort',()=>{onAborted();reject(signal.reason);},{once:true});
+        });
+      }
+      const result=message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[tool]};
+      return {jsonrpc:'2.0',id:message.id,result};
+    },notify:async()=>{},close:async()=>onClosed()});
+    const app=buildApp(db,{mcpTransportFactory});
+    try{
+      const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+      const session=issueSession(db,user.id),otherSession=issueSession(db,user.id),adminSession=issueSession(db,admin.id);
+      db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('mcp','Fixture','https://example.com/mcp');
+      db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('mcp',user.id,admin.id,Date.now());
+      await app.listen({host:'127.0.0.1',port:0});
+      const reviewHash=createHash('sha256').update(JSON.stringify({name:'demo',description:'',inputSchema:tool.inputSchema})).digest('hex');
+      const body=JSON.stringify({name:'demo',arguments:{},reviewHash});
+      const req=request({host:'127.0.0.1',port:app.server.address().port,path:'/api/mcp-connections/mcp/call',method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1','content-length':Buffer.byteLength(body)}},response=>response.resume());
+      req.on('error',()=>{});req.end(body);await started;
+      const headers={cookie:`watcher_session=${adminSession}`,'x-watcher-request':'1'};
+      const action=mode==='session'?{method:'POST',url:'/api/auth/logout-all',headers:{cookie:`watcher_session=${otherSession}`,'x-watcher-request':'1'}}:mode==='grant'?{method:'PUT',url:`/api/admin/mcp-connections/mcp/grants/${user.id}`,headers,payload:{granted:false}}:{method:'PUT',url:'/api/admin/mcp-connections/mcp/credential',headers,payload:{credential:'changed'}};
+      assert.ok([200,204].includes((await app.inject(action)).statusCode));
+      await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error(`${mode} did not cancel the MCP call`)),4000))]);
+      await closed;await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
     }finally{app.server.closeAllConnections();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
   }
 });
