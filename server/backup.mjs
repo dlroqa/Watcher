@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {openSync,closeSync,existsSync,readSync,writeSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {assertSupportedSchema,CURRENT_SCHEMA_VERSION} from './database.mjs';
 
 function verify(path){
   const db=new DatabaseSync(path,{readOnly:true});
@@ -23,7 +24,8 @@ export function backupDatabase(source,destination){
     verify(destination);
   } finally {db.close();}
 }
-export function restoreDatabase(source,destination){
+export function restoreDatabase(source,destination,{invalidateAccess=false}={}){
+  if(typeof invalidateAccess!=='boolean')throw new Error('Invalid restore option');
   source=resolve(source);destination=resolve(destination);
   if(!existsSync(source)) throw new Error('Backup does not exist');
   if(existsSync(source+'-wal')||existsSync(source+'-journal')) throw new Error('Backup must be a standalone snapshot without journal files');
@@ -39,9 +41,22 @@ export function restoreDatabase(source,destination){
     }
   }finally{if(output!==undefined)closeSync(output);closeSync(input);}
   verify(destination);
+  if(invalidateAccess){
+    const db=new DatabaseSync(destination);
+    try{
+      assertSupportedSchema(db);
+      const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
+      const hasInvitations=!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invitations'").get();
+      if(version===CURRENT_SCHEMA_VERSION&&!hasInvitations)throw new Error('Invitation table is missing');
+      db.exec('BEGIN IMMEDIATE');
+      try{db.exec('DELETE FROM sessions');if(hasInvitations)db.exec('UPDATE invitations SET expires_at=0 WHERE used_at IS NULL');db.exec('COMMIT');}
+      catch(error){db.exec('ROLLBACK');throw error;}
+    }finally{db.close();}
+    verify(destination);
+  }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const [operation,source,destination]=process.argv.slice(2);
-  if(!['backup','restore'].includes(operation)||!source||!destination||process.argv.length!==5){console.error('Usage: node server/backup.mjs backup|restore SOURCE DESTINATION');process.exitCode=1;}
-  else {try{(operation==='backup'?backupDatabase:restoreDatabase)(source,destination);console.log(`${operation} completed: ${resolve(destination)}`);}catch(error){console.error(`${operation} failed: ${error.message}. Existing files are never overwritten; inspect any newly created destination before retrying.`);process.exitCode=1;}}
+  const [operation,source,destination,option]=process.argv.slice(2);
+  if(!['backup','restore'].includes(operation)||!source||!destination||(option!==undefined&&(operation!=='restore'||option!=='--invalidate-access'))||process.argv.length>6){console.error('Usage: node server/backup.mjs backup SOURCE DESTINATION | restore SOURCE DESTINATION [--invalidate-access]');process.exitCode=1;}
+  else {try{if(operation==='backup')backupDatabase(source,destination);else restoreDatabase(source,destination,{invalidateAccess:option==='--invalidate-access'});console.log(`${operation} completed: ${resolve(destination)}`);}catch(error){console.error(`${operation} failed: ${error.message}. Existing files are never overwritten; inspect any newly created destination before retrying.`);process.exitCode=1;}}
 }
