@@ -23,6 +23,8 @@ Provider configuration requires `WATCHER_SECRET_KEY`, a randomly generated 32-by
 
 Administrators can also set the requested maximum output tokens from 1 to 8192 (default 2048). Watcher sends this as `max_tokens` to OpenAI-compatible providers; enforcement depends on the provider, and providers that do not accept this field may reject the request. Watcher separately caps the streamed response size.
 
+Provider requests have a 30-second socket inactivity timeout and a 120-second overall deadline covering DNS resolution and streaming. Canceling a chat aborts the request; the operating system's DNS lookup may still finish in the background, but Watcher will not open a connection after cancellation.
+
 An administrator can override the daily request limit per account in the Accounts panel. Leaving an account's limit blank restores the instance default. A lower limit takes effect immediately against requests already counted that UTC day.
 
 The administration screen can display recorded account, provider and configuration activity in pages. These local database records are operational audit aids, not a complete or tamper-proof security log; protect database access and backups accordingly.

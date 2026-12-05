@@ -20,6 +20,7 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=provider.test','-addext','subjectAltName=DNS:provider.test'],{stdio:'ignore'});
     const ca=readFileSync(cert);let redirected=0,received;
     server=createServer({key:readFileSync(key),cert:ca},(request,response)=>{
+      if(request.url==='/slow'){response.writeHead(200,{'content-type':'text/event-stream'});response.write('data: pending\n\n');return;}
       if(request.url==='/redirect'){response.writeHead(302,{location:'/target'});response.end();return;}
       if(request.url==='/target'){redirected++;response.end();return;}
       received={host:request.headers.host,authorization:request.headers.authorization,servername:request.socket.servername};
@@ -34,7 +35,17 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
     await assert.rejects(openProviderStream(`https://provider.test:${port}/redirect`,{body:{},credential:'test-secret'},deps),/HTTP 302/);
     assert.equal(redirected,0);
     await assert.rejects(openProviderStream(`https://other.test:${port}/chat`,{body:{},credential:'test-secret'},deps),/certificate|hostname|altname/i);
+    const slow=await openProviderStream(`https://provider.test:${port}/slow`,{body:{},credential:'test-secret',totalTimeoutMs:100},deps);
+    await assert.rejects(async()=>{for await(const _chunk of slow){}},/abort|deadline/i);
   } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
+test('provider deadline and client cancellation interrupt stalled DNS resolution',async()=>{
+  const dependencies={resolveEndpoint:()=>new Promise(()=>{})};
+  await assert.rejects(openProviderStream('https://provider.test',{body:{},credential:'key',totalTimeoutMs:30},dependencies),/deadline/);
+  const controller=new AbortController();
+  const request=openProviderStream('https://provider.test',{body:{},credential:'key',signal:controller.signal},dependencies);
+  controller.abort(new Error('client stopped'));
+  await assert.rejects(request,/client stopped/);
 });
 test('resolution rejects literals, mixed public/private answers and IPv6-only answers',async()=>{
   const resolver=answers=>async()=>answers;

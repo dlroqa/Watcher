@@ -17,17 +17,31 @@ export async function resolveProvider(endpoint,resolver=lookup) {
 
 // Pin DNS resolution to the validated address. TLS still verifies the original hostname.
 // Redirects are never followed and callers must handle every non-2xx response.
-export async function openProviderStream(endpoint,{body,credential,signal,timeoutMs=30000}={},dependencies={}) {
-  const {url,address}=await (dependencies.resolveEndpoint||resolveProvider)(endpoint);
-  if(signal?.aborted) throw signal.reason||new Error('Aborted');
-  return new Promise((resolve,reject)=>{
-    const req=httpsRequest(url,{method:'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal},response=>{
-      if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
-      if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}
-      resolve(response);
+export async function openProviderStream(endpoint,{body,credential,signal,timeoutMs=30000,totalTimeoutMs=120000}={},dependencies={}) {
+  const controller=new AbortController();
+  const cancel=()=>controller.abort(signal?.reason||new Error('Provider request cancelled'));
+  const timer=setTimeout(()=>controller.abort(new Error('Provider deadline exceeded')),totalTimeoutMs);
+  const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',cancel);};
+  if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+  try {
+    const resolved=await new Promise((resolve,reject)=>{
+      const abort=()=>{controller.signal.removeEventListener('abort',abort);reject(controller.signal.reason);};
+      if(controller.signal.aborted){abort();return;}
+      controller.signal.addEventListener('abort',abort,{once:true});
+      Promise.resolve().then(()=>(dependencies.resolveEndpoint||resolveProvider)(endpoint)).then(value=>{controller.signal.removeEventListener('abort',abort);resolve(value);},error=>{controller.signal.removeEventListener('abort',abort);reject(error);});
     });
-    req.setTimeout(timeoutMs,()=>req.destroy(new Error('Provider request timed out')));
-    req.on('error',reject);
-    req.end(JSON.stringify(body));
-  });
+    const {url,address}=resolved;
+    if(controller.signal.aborted)throw controller.signal.reason;
+    return await new Promise((resolve,reject)=>{
+      const req=httpsRequest(url,{method:'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
+        response.once('close',cleanup);
+        if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
+        if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}
+        resolve(response);
+      });
+      req.setTimeout(timeoutMs,()=>req.destroy(new Error('Provider request timed out')));
+      req.on('error',error=>{cleanup();reject(error);});
+      req.end(JSON.stringify(body));
+    });
+  } catch(error){cleanup();throw error;}
 }
