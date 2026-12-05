@@ -15,6 +15,8 @@ Use **Export conversations** in the sidebar to download the signed-in account's 
 
 The sidebar search matches keywords against titles and messages in the current account's conversations on this browser. Search runs locally and does not send the query or history to the server.
 
+**Recall from conversations** searches the same local, account-scoped history and lets the user add a selected message excerpt to the current draft. Excerpts are limited to 1,200 characters and are labeled when truncated. The user reviews and sends the draft; recall does not automatically send history to a provider.
+
 Use **Delete conversation** in an open chat to remove it from the current account's storage in this browser after confirming. This does not delete exported copies or copies in other browsers.
 
 For long chats, Watcher sends the newest contiguous messages that fit its request limits (up to 50 messages and 100,000 JSON characters). It reports when earlier messages are omitted from a request; the complete conversation remains stored locally. An individual earlier message over 16,000 characters cannot be included in the context window.
@@ -66,9 +68,9 @@ For servers that issue MCP session IDs, Watcher attempts to terminate each sessi
 
 MCP discovery is limited to ten attempts per account per minute, separately from administrator connection checks. These limits are shared through the database and include failed attempts.
 
-GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
+GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data.
 
-The server includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable connectors; suspending an account removes its grants. Authorization is checked when execution starts, so revocation does not stop work already running. No external connector execution route is exposed.
+The generic connector registry also includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable registry connectors; suspending an account removes its grants. This registry is separate from the manual MCP connection flow described above.
 
 ## Privacy
 No persistent server-side conversation archive. Active prompts and selected context are visible to the gateway and inference provider. Never commit credentials. Public deployment requires authentication, isolation, quotas, secret protection and migration tests.

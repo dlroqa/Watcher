@@ -11,3 +11,4 @@
 .admin-page textarea{display:block;width:100%;margin-top:6px;background:#111612;border:1px solid #3a453b;color:#eef4ec;border-radius:7px;padding:9px}.mcp-result{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}
 
 .mcp-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.recall-search{display:block;color:#b4beb3;font-size:13px;margin-top:20px}.recall-search input{display:block;width:min(100%,500px);margin-top:6px}
