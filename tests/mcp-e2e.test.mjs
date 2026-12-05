@@ -18,9 +18,9 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
   try{
     const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=mcp.test','-addext','subjectAltName=DNS:mcp.test'],{stdio:'ignore'});
-    const ca=readFileSync(cert),seen=[];let pauseList=false,releaseList,notifyList,closedSessions=0;
+    const ca=readFileSync(cert),seen=[];let pauseList=false,releaseList,notifyList,closedSessions=0,notifyClosed;
     server=createServer({key:readFileSync(key),cert:ca},async(req,res)=>{
-      if(req.method==='DELETE'){assert.equal(req.headers['mcp-session-id'],'fixture-session');closedSessions++;res.writeHead(204);res.end();return;}
+      if(req.method==='DELETE'){assert.equal(req.headers['mcp-session-id'],'fixture-session');closedSessions++;notifyClosed?.();res.writeHead(204);res.end();return;}
       let raw='';for await(const chunk of req)raw+=chunk;
       const message=JSON.parse(raw);seen.push({method:message.method,authorization:req.headers.authorization,session:req.headers['mcp-session-id'],servername:req.socket.servername,params:message.params});
       if(message.method==='notifications/initialized'){res.writeHead(202);res.end();return;}
@@ -49,16 +49,20 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     const pending=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waiting;
     assert.equal((await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
+    const firstCleanup=new Promise(resolve=>{notifyClosed=resolve;});
     releaseList();
     assert.equal((await pending).statusCode,404);
+    await firstCleanup;
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
     await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
     const waitingAgain=new Promise(resolve=>{notifyList=resolve;});
     const pendingAgain=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waitingAgain;
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/mcp-connections/${id}/credential`,headers:adminHeaders,payload:{credential:'replacement-key'}})).statusCode,204);
+    const cleanupFinished=new Promise(resolve=>{notifyClosed=resolve;});
     releaseList();
     assert.equal((await pendingAgain).statusCode,404);
+    await cleanupFinished;
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
     assert.equal(closedSessions,3);
   }finally{
