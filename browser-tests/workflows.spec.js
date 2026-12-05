@@ -95,9 +95,10 @@ test('a reload recovers a checkpoint from an active response',async({page})=>{
   await expect(page.getByText('Saved while streaming')).toBeVisible();
   await expect(page.getByText('Response incomplete')).toBeVisible();
 });
-test('administrator can register an operator-configured local provider',async({page},testInfo)=>{
+test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');
   await page.getByRole('button',{name:'Administration'}).click();
+  await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await page.getByLabel('Provider type').selectOption('local-socket');
   await expect(page.getByText('The operator-configured socket will be used. No API key is sent.')).toBeVisible();
   await expect(page.getByLabel('Chat completions URL')).toHaveCount(0);
@@ -111,11 +112,6 @@ test('administrator can register an operator-configured local provider',async({p
   await page.getByLabel(`Model ID for ${name}`).fill('fixture-local');
   await page.getByLabel(`Model ID for ${name}`).locator('..').getByRole('button',{name:'Add model'}).click();
   await expect(page.locator('.provider').filter({has:page.getByText(name,{exact:true})}).getByText('fixture-local',{exact:true})).toBeVisible();
-});
-test('administrator creates an account through the interface',async({page},testInfo)=>{
-  await login(page,'browseradmin');
-  await page.getByRole('button',{name:'Administration'}).click();
-  await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · manual tools available')).toBeVisible();
   await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});
@@ -173,9 +169,9 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Output limit field for Test provider').selectOption('max_completion_tokens');
   await expect(page.getByText('Provider output field updated.')).toBeVisible();
   await expect(page.getByLabel('Output limit field for Test provider')).toHaveValue('max_completion_tokens');
-  await page.getByRole('button',{name:'Disable model'}).click();
+  await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Disable model'}).click();
   await expect(page.getByText('Model disabled.')).toBeVisible();
-  await page.getByRole('button',{name:'Enable model'}).click();
+  await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Enable model'}).click();
   await expect(page.getByText('Model enabled.')).toBeVisible();
   await page.getByLabel('Daily requests per account').fill('125');
   await page.getByLabel('Maximum output tokens').fill('1024');
