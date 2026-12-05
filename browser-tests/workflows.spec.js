@@ -8,6 +8,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('chat.png'),fullPage:true});
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  await expect(page.getByLabel('Daily usage')).toContainText('requests today');
   await page.reload();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   const downloadPromise=page.waitForEvent('download');

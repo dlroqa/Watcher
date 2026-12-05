@@ -252,6 +252,15 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
     return {models:db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all()};
   });
+  app.get('/api/usage',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    const now=new Date(),day=now.toISOString().slice(0,10);
+    const used=db.prepare('SELECT requests FROM usage_daily WHERE user_id=? AND day=?').get(user.id,day)?.requests??0;
+    const limit=db.prepare('SELECT daily_request_limit FROM user_quotas WHERE user_id=?').get(user.id)?.daily_request_limit??getSetting('daily_request_limit',100);
+    const resetsAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString();
+    return {used,limit,resetsAt};
+  });
   app.post('/api/chat/completions',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
     if(!user) return reply.code(401).send({error:'Authentication required'});

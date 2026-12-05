@@ -28,6 +28,7 @@ Provider requests have a 30-second socket inactivity timeout and a 120-second ov
 The **Manual live provider smoke test** GitHub Actions workflow is opt-in and sends the fixed synthetic prompt “Reply with the word READY.” through Watcher, requesting at most 64 output tokens. Configure repository Actions variables `WATCHER_LIVE_ENDPOINT` (the full HTTPS chat-completions URL) and `WATCHER_LIVE_MODEL`, plus the secret `WATCHER_LIVE_API_KEY`, before manually running it; do not put keys in repository files or chat. A live run can incur provider charges. The workflow does not run on pushes and does not print the credential or provider response. GitHub may require the workflow file to exist on the default branch before it can be manually dispatched; the Alpha branch alone does not change the default branch.
 
 An administrator can override the daily request limit per account in the Accounts panel. Leaving an account's limit blank restores the instance default. A lower limit takes effect immediately against requests already counted that UTC day.
+The chat screen shows the signed-in account's requests used and effective daily limit; counts reset at midnight UTC and include failed provider attempts.
 
 The administration screen can display recorded account, provider and configuration activity in pages. These local database records are operational audit aids, not a complete or tamper-proof security log; protect database access and backups accordingly.
 
