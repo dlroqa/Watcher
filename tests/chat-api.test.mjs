@@ -21,6 +21,12 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     const provider=response.json().provider.id;
     response=await app.inject({method:'POST',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders,payload:{model:'model-a'}});
     const model=response.json().model.id;
+    const capabilities=`/api/admin/providers/${provider}/models/${model}/capabilities`;
+    assert.equal((await app.inject({method:'PUT',url:capabilities,headers,payload:{declared:['vision']}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:capabilities,headers:adminHeaders,payload:{declared:['chat'],verified:['chat']}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:capabilities,headers:adminHeaders,payload:{declared:['chat','vision']}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:capabilities,headers:adminHeaders,payload:{declared:['unknown']}})).statusCode,400);
+    assert.deepEqual((await app.inject({method:'GET',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders})).json().models[0].capabilities,{declared:['chat','vision'],verified:[]});
     assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders,payload:{model:'model-a'}})).statusCode,409);
     assert.equal((await app.inject({method:'GET',url:`/api/admin/providers/${provider}/models`,headers})).statusCode,403);
     assert.equal((await app.inject({method:'GET',url:`/api/admin/providers/${provider}/models`,headers:adminHeaders})).json().models[0].model_id,'model-a');

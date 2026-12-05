@@ -113,6 +113,11 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel(`Model ID for ${name}`).locator('..').getByRole('button',{name:'Add model'}).click();
   await expect(page.locator('.provider').filter({has:page.getByText(name,{exact:true})}).getByText('fixture-local',{exact:true})).toBeVisible();
   const localCard=page.locator('.provider').filter({has:page.getByText(name,{exact:true})});
+  await localCard.getByText('Declared capabilities for fixture-local').click();
+  await localCard.getByLabel('chat',{exact:true}).check();
+  await localCard.getByRole('button',{name:'Save capabilities'}).click();
+  await expect(page.getByText('Declared capabilities saved.')).toBeVisible();
+  await expect(localCard.getByText('Verified capabilities: none.')).toBeVisible();
   await localCard.getByRole('button',{name:'Enable',exact:true}).click();
   await localCard.getByRole('button',{name:'Discover models'}).click();
   await expect(localCard.getByText('discovered-local',{exact:true})).toBeVisible();

@@ -12,4 +12,6 @@ For an engine listening on host IPv4 loopback, the operator can run `node server
 
 An administrator can optionally discover models on an enabled local provider. Discovery uses the fixed `/v1/models` route on the same socket, rejects redirects and oversized or malformed JSON, and lists unverified IDs for explicit registration. An engine may not support this route; manual registration remains available. Cloud provider discovery is not yet implemented.
 
+Administrators can record declared model capabilities for either provider type. These labels are unverified metadata and do not enable vision, tools, or embeddings in Watcher. Verified capability evidence is currently empty; model discovery alone does not verify a model's behavior.
+
 Deterministic socket fixtures cover the fixed route, credential isolation, permissions, redirects, cancellation and deadlines. Gateway fixtures cover administrator registration, model enablement, quota accounting and the concurrency ceiling. The transport does not itself provide authentication to the engine; isolation relies on socket and proxy permissions. Real-engine checks remain, and no real-engine compatibility is claimed.

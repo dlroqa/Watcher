@@ -411,6 +411,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
   const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
+  const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]]));for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:[]}}));};
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
   app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
@@ -454,7 +455,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
-    return {models:db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id)};
+    return {models:modelMetadata(db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id))};
+  });
+  app.put('/api/admin/providers/:id/models/:modelId/capabilities',{preHandler:admin},async(request,reply)=>{
+    const body=request.body,allowed=['chat','vision','tools','embeddings'];
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Array.isArray(body.declared)||body.declared.length>allowed.length||body.declared.some(value=>!allowed.includes(value))||new Set(body.declared).size!==body.declared.length)return reply.code(400).send({error:'Invalid declared capabilities'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!db.prepare('SELECT id FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      db.prepare('DELETE FROM model_capabilities WHERE model_id=?').run(request.params.modelId);
+      const insert=db.prepare('INSERT INTO model_capabilities(model_id,capability) VALUES(?,?)');for(const capability of body.declared)insert.run(request.params.modelId,capability);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.capabilities:${request.params.modelId}`,Date.now());
+      db.exec('COMMIT');return {capabilities:{declared:[...body.declared].sort(),verified:[]}};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
@@ -513,7 +526,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/models',async(request,reply)=>{
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
-    return {models:db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all()};
+    return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all())};
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
