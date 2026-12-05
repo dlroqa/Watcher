@@ -81,7 +81,10 @@ test('administrator creates an account through the interface',async({page},testI
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByText('fixture result')).toBeVisible();
-  await page.getByRole('button',{name:'Back to chat'}).click();
+  await page.getByRole('button',{name:'Add result to chat draft'}).click();
+  await expect(page.getByLabel('Message')).toHaveValue(/fixture result/);
+  await expect(page.getByText('Tool result added to your draft. Review it before sending.')).toBeVisible();
+  await page.getByLabel('Message').clear();
   await page.getByRole('button',{name:'Administration'}).click();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
