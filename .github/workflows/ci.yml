@@ -46,6 +46,10 @@ jobs:
           done
           docker logs watcher-ci
           exit 1
+      - name: Verify production runtime and recovery
+        run: |
+          docker cp integration/container-smoke.mjs watcher-ci:/tmp/watcher-container-smoke.mjs
+          docker exec --user node watcher-ci node /tmp/watcher-container-smoke.mjs
       - name: Verify loopback HTTPS proxy
         env:
           WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
