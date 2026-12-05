@@ -1,8 +1,8 @@
 import {test,expect} from '@playwright/test';
 
-async function login(page,name){await page.goto('/');await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
-  await login(page,'browseradmin');
+  await login(page,'browseradmin',testInfo);
   await page.getByLabel('Message').fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
@@ -50,7 +50,9 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · not implemented')).toBeVisible();
+  await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});
   await page.getByText('Edit provider details').click();
+  await page.getByRole('heading',{name:'Providers'}).locator('..').screenshot({path:testInfo.outputPath('provider-settings.png')});
   await page.getByLabel('URL for Test provider').fill(`https://example.com/${testInfo.project.name}/chat`);
   await page.getByRole('button',{name:'Save provider details'}).click();
   await expect(page.getByText('Provider details saved. A changed URL disables the provider.')).toBeVisible();

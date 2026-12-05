@@ -54,6 +54,8 @@ Keyword recall and remote MCP first; local semantic embeddings and encrypted vau
 
 The administration screen shows the planned remote MCP connector as not implemented. It has no execution endpoint or adapter; do not treat the catalog as a working MCP integration. The internal registry applies JSON input/output size limits, a concurrency ceiling and cooperative cancellation. It is not a sandbox: an adapter that ignores cancellation can continue running and retains its concurrency slot. A future runtime must derive grants from trusted server-side authorization and enforce isolation and resource budgets before enabling external connectors.
 
+GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
+
 The server includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable connectors; suspending an account removes its grants. Authorization is checked when execution starts, so revocation does not stop work already running. No external connector execution route is exposed.
 
 ## Privacy
