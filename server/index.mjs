@@ -3,6 +3,7 @@ import {openDatabase} from './database.mjs';
 import {createUser, hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
+import {consumeAuthAttempt} from './rate-limit.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -21,7 +22,6 @@ function cookie(value,maxAge) {
 }
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream}={}) {
   const app=Fastify({logger:false,bodyLimit:1048576});
-  const loginAttempts=new Map();
   const dummyHash=hashPassword(randomUUID());
   app.get('/',async(_request,reply)=>{
     try {return reply.type('text/html; charset=utf-8').send(await readFile(new URL('../dist/index.html',import.meta.url)));}
@@ -36,12 +36,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.get('/api/health',async()=>({status:'ok',stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version}));
   app.post('/api/auth/login',async(request,reply)=>{
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
-    const now=Date.now(),ip=request.ip;
-    for(const [key,value] of loginAttempts) if(value.until<=now) loginAttempts.delete(key);
-    let entry=loginAttempts.get(ip);
-    if(!entry){if(loginAttempts.size>=10000) return reply.code(429).send({error:'Too many attempts'});entry={count:0,until:now+60000};loginAttempts.set(ip,entry);}
-    if(entry.count>=10) return reply.header('retry-after',String(Math.ceil((entry.until-now)/1000))).code(429).send({error:'Too many attempts'});
-    entry.count++;
+    const retry=consumeAuthAttempt(db,'login',request.ip);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {username,password}=request.body||{};
     if(typeof username!=='string'||username.length>64||typeof password!=='string'||password.length>256) return reply.code(400).send({error:'Invalid credentials'});
     const user=db.prepare('SELECT id,username,password_hash,role,suspended FROM users WHERE username=?').get(username.toLowerCase());
@@ -71,6 +67,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
     if(!user) return reply.code(401).send({error:'Authentication required'});
+    const retry=consumeAuthAttempt(db,'password',user.id);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {currentPassword,newPassword}=request.body||{};
     if(typeof currentPassword!=='string'||typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256) return reply.code(400).send({error:'Invalid password'});
     const stored=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);

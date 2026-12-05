@@ -64,3 +64,15 @@ test('login throttling and password change revoke all sessions',async()=>{
     assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'alice',password:'new-password-long'}})).statusCode,429);
   } finally {await app.close();}
 });
+
+test('password change attempts are limited per account',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db),headers={'x-watcher-request':'1'};
+  try {
+    await createUser(db,'alice','test-password-long');
+    const response=await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'alice',password:'test-password-long'}});
+    const cookie=`watcher_session=${response.cookies[0].value}`;
+    for(let i=0;i<10;i++)assert.equal((await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:'wrong',newPassword:'new-password-long'}})).statusCode,401);
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:'test-password-long',newPassword:'new-password-long'}})).statusCode,429);
+    assert.equal((await app.inject({method:'GET',url:'/api/auth/me',headers:{cookie}})).statusCode,200);
+  } finally {await app.close();}
+});

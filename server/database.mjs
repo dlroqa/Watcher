@@ -14,7 +14,10 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS auth_limits(bucket TEXT NOT NULL, subject TEXT NOT NULL, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(bucket,subject));
+  CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(expires_at);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
+  INSERT OR IGNORE INTO schema_migrations VALUES(2);
   COMMIT;`);
   return db;
 }
