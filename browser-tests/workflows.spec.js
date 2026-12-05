@@ -16,9 +16,11 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const download=await downloadPromise;expect(download.suggestedFilename()).toBe('watcher-conversations.json');
   const stream=await download.createReadStream();let content='';for await(const chunk of stream)content+=chunk;
   expect(JSON.parse(content).conversations[0].messages[1].content).toBe('Hello from Watcher');
+  await page.getByLabel('Message').fill('Private unfinished draft');
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
   await login(page,'browseruser');
+  await expect(page.getByLabel('Message')).toHaveValue('');
   await expect(page.getByText('Hello from Watcher')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Administration'})).toHaveCount(0);
   await page.getByLabel('Import conversation file').setInputFiles({name:'watcher.json',mimeType:'application/json',buffer:Buffer.from(content)});
