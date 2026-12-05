@@ -15,7 +15,7 @@ Use **Export conversations** in the sidebar to download the signed-in account's 
 
 The sidebar search matches keywords against titles and messages in the current account's conversations on this browser. Search runs locally and does not send the query or history to the server.
 
-**Recall from conversations** searches the same local, account-scoped history and lets the user add a selected message excerpt to the current draft. Excerpts are limited to 1,200 characters and are labeled when truncated. The user reviews and sends the draft; recall does not automatically send history to a provider.
+**Recall from conversations** searches the same local, account-scoped history and lets the user add a selected message excerpt to the current draft. Up to five matching messages per conversation are offered, with excerpts centered on a matching keyword. Excerpts are limited to 1,200 characters and indicate omitted text. The user reviews and sends the draft; recall does not automatically send history to a provider.
 
 Use **Delete conversation** in an open chat to remove it from the current account's storage in this browser after confirming. This does not delete exported copies or copies in other browsers.
 
