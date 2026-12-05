@@ -31,6 +31,17 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await page.getByLabel('Import conversation file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{bad')});
   await expect(page.getByRole('alert')).toContainText('Import failed');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Delete conversation'}).click();
+  await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Delete conversation'}).click();
+  await expect(page.getByText('Conversation deleted from this browser.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'A browser test question'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Sign out'}).click();
+  await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
+  await login(page,'browseradmin');
+  await expect(page.getByText('Hello from Watcher')).toBeVisible();
 });
 test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');
