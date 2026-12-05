@@ -11,7 +11,7 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
   const oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex'),previous=process.env.WATCHER_SECRET_KEY;
   process.env.WATCHER_SECRET_KEY=oldKey;
   let transportOptions,methods=[];
-  const mcpTransportFactory=(endpoint,options)=>{transportOptions={endpoint,...options};return {request:async message=>{methods.push(message.method);return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/call'?{content:[{type:'text',text:'fixture result'}]}:{tools:[{name:'test_tool',description:'untrusted',inputSchema:{type:'object'}}]}};},notify:async message=>methods.push(message.method)};};
+  const mcpTransportFactory=(endpoint,options)=>{transportOptions={endpoint,...options};return {request:async message=>{methods.push(message.method);return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/call'?{content:[{type:'text',text:'fixture result'}]}:{tools:[{name:'test_tool',description:'untrusted',inputSchema:{type:'object',properties:{value:{type:'string'}},required:['value']}}]}};},notify:async message=>methods.push(message.method)};};
   const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
@@ -43,9 +43,11 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[{id,name:'Remote'}]);
     const reviewed=(await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json().tools[0];
-    assert.equal(reviewed.name,'test_tool');assert.equal(reviewed.description,'untrusted');assert.deepEqual(reviewed.inputSchema,{type:'object'});
+    assert.equal(reviewed.name,'test_tool');assert.equal(reviewed.description,'untrusted');assert.equal(reviewed.inputSchema.properties.value.type,'string');
     assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,409);
     payload.reviewHash=reviewed.reviewHash;
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,arguments:{value:42}}})).statusCode,422);
+    assert.equal(methods.filter(method=>method==='tools/call').length,0);
     assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,name:'unknown'}})).statusCode,404);
     const called=await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload});
     assert.equal(called.statusCode,200);assert.equal(called.json().result.content[0].text,'fixture result');
