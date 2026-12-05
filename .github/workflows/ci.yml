@@ -110,7 +110,8 @@ jobs:
           docker compose -f compose.yaml -f compose.https.yaml down -v
           cookie_file=$(mktemp)
           header_file=$(mktemp)
-          trap 'docker compose -p watcher-host-check -f compose.single-host.yaml down -v; rm -f "$cookie_file" "$header_file"' EXIT
+          export WATCHER_LOCAL_SOCKET_DIR="$RUNNER_TEMP/watcher-local-socket"
+          trap 'docker compose -p watcher-host-check -f compose.single-host.yaml -f compose.local-inference.yaml down -v; docker rm -f watcher-local-fixture >/dev/null 2>&1 || true; sudo rm -rf "$WATCHER_LOCAL_SOCKET_DIR"; rm -f "$cookie_file" "$header_file"' EXIT
           python3 integration/bootstrap-pty.py
           docker compose -p watcher-host-check -f compose.single-host.yaml up -d --build --wait
           watcher_id=$(docker compose -p watcher-host-check -f compose.single-host.yaml ps -q watcher)
@@ -121,6 +122,15 @@ jobs:
               curl --insecure --fail --silent -c "$cookie_file" -D "$header_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' -H 'origin: https://localhost' --data '{"username":"ciadmin","password":"synthetic-ci-password"}' https://localhost/api/auth/login | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["role"] == "admin"'
               python3 -c 'import sys; h=open(sys.argv[1]).read().lower(); assert "set-cookie: watcher_session=" in h and "; secure" in h and "; httponly" in h and "samesite=strict" in h' "$header_file"
               curl --insecure --fail --silent -b "$cookie_file" https://localhost/api/auth/me | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["username"] == "ciadmin"'
+              sudo install -d -m 700 -o 1000 -g 1000 "$WATCHER_LOCAL_SOCKET_DIR"
+              docker run -d --name watcher-local-fixture --user 1000:1000 --mount "type=bind,src=$WATCHER_LOCAL_SOCKET_DIR,dst=/socket" --mount "type=bind,src=$PWD/integration/local-socket-fixture.cjs,dst=/fixture.cjs,readonly" node:22-bookworm-slim node /fixture.cjs
+              for n in $(seq 1 20); do if sudo test -S "$WATCHER_LOCAL_SOCKET_DIR/engine.sock"; then break; fi; sleep 1; done
+              sudo test -S "$WATCHER_LOCAL_SOCKET_DIR/engine.sock"
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f compose.local-inference.yaml up -d --no-build --wait
+              provider=$(curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"type":"local-socket","name":"Fixture"}' https://localhost/api/admin/providers | python3 -c 'import json,sys; print(json.load(sys.stdin)["provider"]["id"])')
+              model=$(curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"model":"fixture-local"}' "https://localhost/api/admin/providers/$provider/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"]["id"])')
+              curl --insecure --fail --silent -b "$cookie_file" -X PATCH -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"enabled":true}' "https://localhost/api/admin/providers/$provider" >/dev/null
+              curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"fixture\"}]}" https://localhost/api/chat/completions | grep -q 'fixture local response'
               docker compose -p watcher-host-check -f compose.single-host.yaml exec -T watcher node server/backup.mjs backup /app/data/watcher.sqlite /app/data/snapshot.sqlite
               docker compose -p watcher-host-check -f compose.single-host.yaml stop
               docker compose -p watcher-host-check -f compose.single-host.yaml run --rm --no-deps -T watcher node server/backup.mjs restore /app/data/snapshot.sqlite /app/data/restored.sqlite --invalidate-access
