@@ -1,5 +1,5 @@
 /** @param {ReadableStream<Uint8Array>} stream
- * @param {(text:string)=>void} onText
+ * @param {(text:string)=>void|Promise<void>} onText
  */
 export async function readChatStream(stream,onText){
   const reader=stream.getReader(),decoder=new TextDecoder();
@@ -16,7 +16,7 @@ export async function readChatStream(stream,onText){
         const parsed=JSON.parse(data);
         if(parsed.error)throw new Error('Provider reported a stream error');
         const content=parsed.choices?.[0]?.delta?.content;
-        if(typeof content==='string'){answer+=content;onText(answer);}
+        if(typeof content==='string'){answer+=content;await onText(answer);}
       }
       if(done)break;
     }

@@ -11,6 +11,13 @@ test('stream parser rejects truncated and error streams',async()=>{
   await assert.rejects(readChatStream(stream(['data: {"choices":[]}\n\n']),()=>{}),/before completion/);
   await assert.rejects(readChatStream(stream(['data: {"error":{"message":"bad"}}\n\n']),()=>{}),/stream error/);
 });
+test('stream parser waits for asynchronous checkpoints before completing',async()=>{
+  let release,started;
+  const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+  let completed=false;
+  const result=readChatStream(stream(['data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: [DONE]\n\n']),async()=>{started();await gate;}).then(value=>{completed=true;return value;});
+  await entered;assert.equal(completed,false);release();assert.equal(await result,'partial');
+});
 test('a malformed event cancels the remaining stream',async()=>{
   let cancelled=false;
   const source=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('data: not-json\n\n'));},cancel(){cancelled=true;}});

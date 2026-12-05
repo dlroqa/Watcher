@@ -82,6 +82,19 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'End all sessions'}).click();
   await expect(page.getByText('All sessions ended. Sign in again.')).toBeVisible();
 });
+test('a reload recovers a checkpoint from an active response',async({page})=>{
+  await login(page,'browseruser');
+  await page.getByLabel('Message').fill('Reload during stream');
+  await page.getByRole('button',{name:'Send'}).click();
+  await expect(page.getByText('Saved while streaming')).toBeVisible();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    return await new Promise((resolve,reject)=>{const request=db.transaction('conversations').objectStore('conversations').getAll();request.onsuccess=()=>resolve(request.result.some(chat=>chat.title==='Reload during stream'&&chat.messages.at(-1)?.content==='Saved while streaming'));request.onerror=()=>reject(request.error);});
+  })).toBe(true);
+  await page.reload();
+  await expect(page.getByText('Saved while streaming')).toBeVisible();
+  await expect(page.getByText('Response incomplete')).toBeVisible();
+});
 test('administrator creates an account through the interface',async({page},testInfo)=>{
   await login(page,'browseradmin');
   await page.getByRole('button',{name:'Administration'}).click();
