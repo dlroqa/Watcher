@@ -14,8 +14,9 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
   try{
     const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=mcp.test','-addext','subjectAltName=DNS:mcp.test'],{stdio:'ignore'});
-    const ca=readFileSync(cert),seen=[];
+    const ca=readFileSync(cert),seen=[];let closed;
     server=createServer({key:readFileSync(key),cert:ca},async(req,res)=>{
+      if(req.method==='DELETE'){closed={session:req.headers['mcp-session-id'],version:req.headers['mcp-protocol-version'],authorization:req.headers.authorization};res.writeHead(204);res.end();return;}
       let body='';for await(const chunk of req)body+=chunk;
       const message=JSON.parse(body);seen.push({url:req.url,method:message.method,headers:req.headers,servername:req.socket.servername});
       if(req.url==='/redirect'){res.writeHead(302,{location:'/target'});res.end();return;}
@@ -37,6 +38,7 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
     assert.deepEqual(seen.map(item=>item.method),['initialize','notifications/initialized','tools/list']);
     assert.equal(seen[0].headers.authorization,'Bearer fixture-secret');assert.equal(seen[0].servername,'mcp.test');
     assert.equal(seen[1].headers['mcp-session-id'],'test-session');assert.equal(seen[2].headers['mcp-protocol-version'],'2025-11-25');
+    await client.close();assert.deepEqual(closed,{session:'test-session',version:'2025-11-25',authorization:'Bearer fixture-secret'});
     const message={jsonrpc:'2.0',id:1,method:'initialize'};
     await assert.rejects(createMcpTransport(`https://mcp.test:${port}/redirect`,{},deps).request(message),/HTTP 302/);
     assert.equal(seen.some(item=>item.url==='/target'),false);

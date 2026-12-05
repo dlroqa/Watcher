@@ -6,12 +6,12 @@ import {resolveProvider} from './outbound.mjs';
 export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxResponseBytes=262144}={},dependencies={}){
   if(credential!==undefined&&(typeof credential!=='string'||!credential||/[\r\n]/.test(credential)))throw new Error('Invalid MCP credential');
   if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw new Error('Invalid MCP transport limits');
-  let session;
-  async function post(message,{signal,protocolVersion}={},notification=false){
-    const body=JSON.stringify(message);
+  let session,closed=false;
+  async function post(message,{signal,protocolVersion}={},notification=false,terminate=false){
+    const body=terminate?'':JSON.stringify(message);
     if(Buffer.byteLength(body)>65536)throw new Error('MCP request limit exceeded');
     const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('MCP request cancelled'));
-    const timer=setTimeout(()=>controller.abort(new Error('MCP request deadline exceeded')),timeoutMs);
+    const timer=setTimeout(()=>controller.abort(new Error('MCP request deadline exceeded')),terminate?Math.min(timeoutMs,2000):timeoutMs);
     if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
     try{
       const {url,address}=await new Promise((resolve,reject)=>{
@@ -21,14 +21,15 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
         Promise.resolve().then(()=>(dependencies.resolveEndpoint||resolveProvider)(endpoint)).then(value=>{controller.signal.removeEventListener('abort',abort);resolve(value);},error=>{controller.signal.removeEventListener('abort',abort);reject(error);});
       });
       if(controller.signal.aborted)throw controller.signal.reason;
-      const headers={'content-type':'application/json','accept':'application/json, text/event-stream'};
+      const headers=terminate?{}:{'content-type':'application/json','accept':'application/json, text/event-stream'};
       if(credential)headers.authorization=`Bearer ${credential}`;
       if(session)headers['mcp-session-id']=session;
       if(protocolVersion)headers['mcp-protocol-version']=protocolVersion;
       const response=await new Promise((resolve,reject)=>{
-        const req=httpsRequest(url,{method:'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
-        req.on('error',reject);req.end(body);
+        const req=httpsRequest(url,{method:terminate?'DELETE':'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+        req.on('error',reject);req.end(terminate?undefined:body);
       });
+      if(terminate){response.destroy();if((response.statusCode>=200&&response.statusCode<300)||response.statusCode===404||response.statusCode===405)return;throw new Error(`MCP server returned HTTP ${response.statusCode}`);}
       if(response.statusCode<200||response.statusCode>=300){response.destroy();throw new Error(`MCP server returned HTTP ${response.statusCode}`);}
       if(notification){if(response.statusCode!==202){response.destroy();throw new Error('Invalid MCP notification response');}for await(const chunk of response){if(chunk.length){response.destroy();throw new Error('Invalid MCP notification response');}}return;}
       const contentType=response.headers['content-type']||'';
@@ -63,5 +64,9 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       return result;
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   }
-  return {request:(message,options)=>post(message,options),notify:(message,options)=>post(message,options,true)};
+  return {
+    request:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options);},
+    notify:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options,true);},
+    close:async()=>{if(closed)return;closed=true;if(!session)return;try{await post(null,{protocolVersion:'2025-11-25'},false,true);}finally{session=undefined;}}
+  };
 }

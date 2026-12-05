@@ -62,6 +62,8 @@ The manual tool screen shows the description and input schema supplied by the re
 
 Administrators can replace or remove a saved MCP bearer token without deleting the connection or its account permissions. A credential change prevents an in-progress request from starting a tool call with the old credential after discovery; a call already sent to the remote server cannot be undone.
 
+For servers that issue MCP session IDs, Watcher attempts to terminate each session after a check, discovery, or call. Cleanup is time-limited and best effort; a server may refuse or fail to receive it.
+
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
 
 The server includes an administrator-only grant API and an internal execution authorization check for future server connectors. Grants cannot be created for unavailable connectors; suspending an account removes its grants. Authorization is checked when execution starts, so revocation does not stop work already running. No external connector execution route is exposed.

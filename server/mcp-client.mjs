@@ -17,6 +17,7 @@ export function createMcpClient(transport){
   }
   function requireReady(){if(!ready)throw new Error('MCP client is not initialized');if(!toolsEnabled)throw new Error('MCP server does not support tools');}
   return {
+    async close(){if(typeof transport.close==='function')await transport.close();ready=false;},
     async initialize(signal){
       if(ready||initializing)throw new Error('MCP client already initialized or initializing');
       initializing=true;

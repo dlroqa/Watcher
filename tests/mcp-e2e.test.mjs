@@ -18,8 +18,9 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
   try{
     const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=mcp.test','-addext','subjectAltName=DNS:mcp.test'],{stdio:'ignore'});
-    const ca=readFileSync(cert),seen=[];let pauseList=false,releaseList,notifyList;
+    const ca=readFileSync(cert),seen=[];let pauseList=false,releaseList,notifyList,closedSessions=0;
     server=createServer({key:readFileSync(key),cert:ca},async(req,res)=>{
+      if(req.method==='DELETE'){assert.equal(req.headers['mcp-session-id'],'fixture-session');closedSessions++;res.writeHead(204);res.end();return;}
       let raw='';for await(const chunk of req)raw+=chunk;
       const message=JSON.parse(raw);seen.push({method:message.method,authorization:req.headers.authorization,session:req.headers['mcp-session-id'],servername:req.socket.servername,params:message.params});
       if(message.method==='notifications/initialized'){res.writeHead(202);res.end();return;}
@@ -43,6 +44,7 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     assert.ok(seen.every(item=>item.authorization==='Bearer fixture-key'&&item.servername==='mcp.test'));
     assert.ok(seen.slice(1).every(item=>item.session==='fixture-session'));
     assert.deepEqual(seen.at(-1).params,{name:'lookup',arguments:{query:'example'}});
+    assert.equal(closedSessions,1);
     pauseList=true;const waiting=new Promise(resolve=>{notifyList=resolve;});
     const pending=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waiting;
@@ -58,6 +60,7 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     releaseList();
     assert.equal((await pendingAgain).statusCode,404);
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
+    assert.equal(closedSessions,3);
   }finally{
     if(app)await app.close();
     if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
