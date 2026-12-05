@@ -1,0 +1,13 @@
+// Send the newest contiguous suffix that fits the gateway limits, preserving local history.
+export function selectContext(messages){
+  const selected=[];
+  for(let i=messages.length-1;i>=0&&selected.length<50;i--){
+    const message=messages[i];
+    if(!message||!['user','assistant'].includes(message.role)||typeof message.content!=='string'||message.content.length>16000)break;
+    const candidate=[{role:message.role,content:message.content},...selected];
+    if(JSON.stringify(candidate).length>100000)break;
+    selected.unshift(candidate[0]);
+  }
+  if(!selected.length)throw new Error('The latest message is too large to send.');
+  return {messages:selected,omitted:messages.length-selected.length};
+}
