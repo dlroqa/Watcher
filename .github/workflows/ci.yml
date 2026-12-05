@@ -193,9 +193,44 @@ jobs:
           done
           docker logs watcher-package-check
           exit 1
+      - name: Export and verify the CI-built image
+        env:
+          PACKAGE_NAME: ${{ steps.archive.outputs.name }}
+          WATCHER_DOMAIN: localhost
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        run: |
+          export WATCHER_IMAGE="watcher:${PACKAGE_NAME#watcher-}"
+          mkdir image-output
+          docker tag watcher:package-check "$WATCHER_IMAGE"
+          platform=$(docker image inspect "$WATCHER_IMAGE" --format '{{.Os}}/{{.Architecture}}')
+          docker save "$WATCHER_IMAGE" | gzip -1 > "image-output/${PACKAGE_NAME}-image.tar.gz"
+          (cd image-output && sha256sum "${PACKAGE_NAME}-image.tar.gz" > "${PACKAGE_NAME}-image.sha256")
+          printf 'image=%s\nplatform=%s\nstatus=pre-alpha\n' "$WATCHER_IMAGE" "$platform" > "image-output/${PACKAGE_NAME}-image.txt"
+          (cd image-output && sha256sum --check "${PACKAGE_NAME}-image.sha256")
+          docker image rm watcher:package-check "$WATCHER_IMAGE"
+          docker load --input "image-output/${PACKAGE_NAME}-image.tar.gz"
+          trap 'docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml down -v' EXIT
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml run --pull never --rm -T watcher node -e 'process.exit(0)'
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml up -d --no-build --wait
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent https://localhost/api/health; then
+              curl --insecure --fail --silent https://localhost/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml logs
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.archive.outputs.name }}
           path: package-output/
           if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}-image
+          path: image-output/
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 14

@@ -1,6 +1,7 @@
 services:
   watcher:
     build: .
+    image: ${WATCHER_IMAGE:-watcher:single-host}
     environment:
       WATCHER_SECRET_KEY: ${WATCHER_SECRET_KEY:?Set WATCHER_SECRET_KEY securely}
       WATCHER_DB_PATH: ${WATCHER_DB_PATH:-/app/data/watcher.sqlite}
