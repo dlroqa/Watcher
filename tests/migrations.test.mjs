@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from '../server/database.mjs';
+import {encryptCredential,decryptCredential} from '../server/secrets.mjs';
+
+test('version 1 databases upgrade without losing accounts, sessions, providers or usage',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-migrate-')),path=join(dir,'watcher.sqlite'),key='34'.repeat(32);
+  try{
+    const old=new DatabaseSync(path);
+    old.exec(`PRAGMA foreign_keys=ON;
+      CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+      CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('admin','user')),suspended INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at INTEGER NOT NULL);
+      CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+      CREATE TABLE providers(id TEXT PRIMARY KEY,name TEXT NOT NULL,endpoint TEXT NOT NULL,credential_ciphertext TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE models(id TEXT PRIMARY KEY,provider_id TEXT NOT NULL REFERENCES providers(id),model_id TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE usage_daily(user_id TEXT NOT NULL REFERENCES users(id),day TEXT NOT NULL,requests INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day));
+      CREATE TABLE audit_logs(id INTEGER PRIMARY KEY,actor_id TEXT REFERENCES users(id),action TEXT NOT NULL,created_at INTEGER NOT NULL);
+      INSERT INTO schema_migrations VALUES(1);
+      INSERT INTO users VALUES('user','user','hash','admin',0);
+      INSERT INTO sessions VALUES('session','user',9999999999999);
+      INSERT INTO settings VALUES('setting','original');`);
+    old.prepare('INSERT INTO providers VALUES(?,?,?,?,?)').run('provider','Provider','https://example.com/chat',encryptCredential('secret','provider',key),1);
+    old.exec("INSERT INTO models VALUES('model','provider','example',1); INSERT INTO usage_daily VALUES('user','2026-12-05',7);");old.close();
+    for(let i=0;i<2;i++){
+      const db=openDatabase(path);
+      try{
+        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,11);
+        assert.equal(db.prepare('SELECT username FROM users WHERE id=?').get('user').username,'user');
+        assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get('session').user_id,'user');
+        assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get('user').requests,7);
+        assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get('provider').credential_ciphertext,'provider',key),'secret');
+        assert.equal(db.prepare('SELECT model_id FROM models WHERE id=?').get('model').model_id,'example');
+        db.prepare('INSERT OR IGNORE INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('mcp','MCP','https://example.com/mcp');
+        assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+      }finally{db.close();}
+    }
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a newer database schema is rejected without altering its version or records',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-newer-')),path=join(dir,'watcher.sqlite');
+  try{
+    const db=openDatabase(path);db.prepare('INSERT INTO settings VALUES(?,?)').run('marker','keep');db.prepare('INSERT INTO schema_migrations VALUES(?)').run(999);db.close();
+    assert.throws(()=>openDatabase(path),/newer than this version/);
+    const raw=new DatabaseSync(path,{readOnly:true});try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,999);assert.equal(raw.prepare('SELECT value FROM settings WHERE key=?').get('marker').value,'keep');}finally{raw.close();}
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

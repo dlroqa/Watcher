@@ -9,6 +9,8 @@ For local development, install dependencies with `npm ci`, run `npm run build`, 
 
 New database files are created with owner-only permissions on Unix-like systems. Existing database file permissions are not changed automatically; check and restrict the database, its directory, backups, and SQLite sidecar files when upgrading an existing installation.
 
+Database schema updates run when Watcher opens the database. Back up the database and encryption key before upgrading. Watcher refuses to open a database marked with a newer schema version; use a compatible release rather than starting an older build against it.
+
 Administrators can generate an invitation code in the administration screen. The code is displayed once, expires after 24 hours, and creates one standard user account when redeemed from the sign-in screen. Share it privately; possession of the code grants registration. Administrators can view and revoke pending invitations; codes cannot be recovered from the pending list.
 
 Use **Export conversations** in the sidebar to download the signed-in account's local conversations as JSON. The export is readable, unencrypted text; store it appropriately. **Import conversations** adds a validated export as new copies to the currently signed-in account without overwriting existing conversations. The import file size limit is 10 MB.

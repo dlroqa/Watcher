@@ -8,8 +8,13 @@ export function openDatabase(path) {
     closeSync(openSync(path,'a',0o600));
   }
   const db=new DatabaseSync(path);
-  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
-  db.exec(`BEGIN IMMEDIATE;
+  try{
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;');
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get()){
+    const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
+    if(version!==null&&(!Number.isInteger(version)||version>11))throw new Error('Database schema is newer than this version of Watcher');
+  }
+  db.exec(`
   CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','user')), suspended INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL);
@@ -42,4 +47,5 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(11);
   COMMIT;`);
   return db;
+  }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
 }
