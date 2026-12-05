@@ -45,4 +45,15 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Create account'}).click();
   await expect(page.getByText('Account created.')).toBeVisible();
   await expect(page.getByText(username,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Generate invitation'}).click();
+  const token=await page.getByLabel('Invitation code (shown once)').inputValue();
+  await page.getByRole('button',{name:'Back to chat'}).click();
+  await page.getByRole('button',{name:'Sign out'}).click();
+  await page.getByRole('button',{name:'Have an invitation?'}).click();
+  await page.getByLabel('Invitation code').fill(token);
+  await page.getByLabel('Username').fill(`invited-${testInfo.project.name}`);
+  await page.getByLabel('Password',{exact:true}).fill('invited-password-long');
+  await page.getByLabel('Confirm password').fill('invited-password-long');
+  await page.getByRole('button',{name:'Create account'}).click();
+  await expect(page.getByText('Account created. You can now sign in.')).toBeVisible();
 });

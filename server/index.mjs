@@ -5,7 +5,7 @@ import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {Transform} from 'node:stream';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 
@@ -52,6 +52,26 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     reply.header('set-cookie',cookie(token,86400));
     return {user:{id:user.id,username:user.username,role:user.role}};
   });
+  app.post('/api/auth/register',async(request,reply)=>{
+    if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
+    const retry=consumeAuthAttempt(db,'register',request.ip);
+    if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
+    const {token,username,password}=request.body||{};
+    if(typeof token!=='string'||! /^[a-f0-9]{64}$/.test(token)||typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256) return reply.code(400).send({error:'Invalid registration'});
+    const tokenHash=createHash('sha256').update(token).digest('hex');
+    if(!db.prepare('SELECT id FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>?').get(tokenHash,Date.now())) return reply.code(400).send({error:'Invitation is invalid or expired'});
+    const hash=await hashPassword(password),id=randomUUID(),now=Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const invitation=db.prepare('UPDATE invitations SET used_at=? WHERE token_hash=? AND used_at IS NULL AND expires_at>? RETURNING id').get(now,tokenHash,now);
+      if(!invitation){db.exec('ROLLBACK');return reply.code(400).send({error:'Invitation is invalid or expired'});}
+      if(db.prepare('SELECT id FROM users WHERE username=?').get(username.toLowerCase())){db.exec('ROLLBACK');return reply.code(409).send({error:'Username already exists'});}
+      db.prepare("INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,'user')").run(id,username.toLowerCase(),hash);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(id,`invitation.redeem:${invitation.id}`,now);
+      db.exec('COMMIT');
+      return reply.code(201).send({message:'Account created. Please sign in.'});
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/auth/me',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
     if(!user) return reply.code(401).send({error:'Authentication required'});
@@ -92,6 +112,16 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT id,username,role,suspended FROM users ORDER BY username').all()}));
+  app.post('/api/admin/invitations',{preHandler:admin},async(request,reply)=>{
+    const token=randomBytes(32).toString('hex'),id=randomUUID(),expiresAt=Date.now()+86400000;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('INSERT INTO invitations(id,token_hash,created_by,expires_at) VALUES(?,?,?,?)').run(id,createHash('sha256').update(token).digest('hex'),request.adminUser.id,expiresAt);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`invitation.create:${id}`,Date.now());
+      db.exec('COMMIT');
+    } catch(error){db.exec('ROLLBACK');throw error;}
+    return reply.header('cache-control','no-store').code(201).send({token,expiresAt});
+  });
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:Number(db.prepare("SELECT value FROM settings WHERE key='daily_request_limit'").get()?.value??100)}));
   app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
