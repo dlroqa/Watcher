@@ -17,5 +17,6 @@ jobs:
         env:
           WATCHER_LIVE_ENDPOINT: ${{ vars.WATCHER_LIVE_ENDPOINT }}
           WATCHER_LIVE_MODEL: ${{ vars.WATCHER_LIVE_MODEL }}
+          WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER: ${{ vars.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER }}
           WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
         run: node scripts/live-provider-smoke.mjs

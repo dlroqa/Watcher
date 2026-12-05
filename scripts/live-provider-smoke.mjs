@@ -8,8 +8,9 @@ import {buildApp} from '../server/index.mjs';
 import {readChatStream} from '../web/stream.js';
 
 // Sends only a fixed synthetic prompt. Do not log credentials, response bodies, or endpoint URLs.
-export async function runLiveProviderSmoke({endpoint,model,apiKey},options={}){
+export async function runLiveProviderSmoke({endpoint,model,apiKey,outputLimitParameter='max_tokens'},options={}){
   if(typeof endpoint!=='string'||typeof model!=='string'||!model.trim()||model.length>200||typeof apiKey!=='string'||!apiKey||apiKey.length>4096)throw new Error('Missing or invalid provider configuration');
+  if(!['max_tokens','max_completion_tokens'].includes(outputLimitParameter))throw new Error('Invalid output limit parameter');
   let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid provider endpoint');}
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw new Error('Invalid provider endpoint');
   const previousKey=process.env.WATCHER_SECRET_KEY;
@@ -20,6 +21,7 @@ export async function runLiveProviderSmoke({endpoint,model,apiKey},options={}){
     const user=await createUser(db,'smoketest','temporary-test-password');
     const cookie=`watcher_session=${issueSession(db,user.id)}`;
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('live-provider','Smoke test',url.href,encryptCredential(apiKey,'live-provider'));
+    db.prepare('INSERT INTO provider_options(provider_id,output_limit_parameter) VALUES(?,?)').run('live-provider',outputLimitParameter);
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('live-model','live-provider',model.trim());
     db.prepare("INSERT INTO settings(key,value) VALUES('max_output_tokens','64')").run();
     const response=await app.inject({method:'POST',url:'/api/chat/completions',headers:{cookie,'x-watcher-request':'1'},payload:{model:'live-model',messages:[{role:'user',content:'Reply with the word READY.'}]}});
@@ -34,6 +36,6 @@ export async function runLiveProviderSmoke({endpoint,model,apiKey},options={}){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  try{await runLiveProviderSmoke({endpoint:process.env.WATCHER_LIVE_ENDPOINT,model:process.env.WATCHER_LIVE_MODEL,apiKey:process.env.WATCHER_LIVE_API_KEY});console.log('Live provider smoke test passed.');}
+  try{await runLiveProviderSmoke({endpoint:process.env.WATCHER_LIVE_ENDPOINT,model:process.env.WATCHER_LIVE_MODEL,apiKey:process.env.WATCHER_LIVE_API_KEY,outputLimitParameter:process.env.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER||'max_tokens'});console.log('Live provider smoke test passed.');}
   catch{console.error('Live provider smoke test failed. Check provider configuration, compatibility and account access.');process.exitCode=1;}
 }
