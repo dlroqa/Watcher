@@ -3,3 +3,4 @@
 .invitation{margin-top:28px;border-top:1px solid #303830}.invitation label{display:block;color:#b4beb3;font-size:12px;margin-top:14px}.invitation input{display:block;width:100%;margin-top:6px}
 .quota .inline-form{flex-wrap:wrap}
 .account-quota{padding-bottom:12px}.account-quota input{max-width:140px}.account-settings{border-bottom:1px solid #303830}.account-settings .admin-row{border-bottom:0}
+.provider-limit label{display:block;color:#b4beb3;font-size:12px;margin-top:12px}.provider-limit select{display:block;margin-top:6px;max-width:100%}

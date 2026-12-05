@@ -212,7 +212,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare('SELECT id,name,endpoint,enabled FROM providers ORDER BY name').all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id ORDER BY p.name").all()}));
+  app.put('/api/admin/providers/:id/output-limit',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!['max_tokens','max_completion_tokens','none'].includes(body.parameter))return reply.code(400).send({error:'Invalid output limit parameter'});
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      db.prepare('INSERT INTO provider_options(provider_id,output_limit_parameter) VALUES(?,?) ON CONFLICT(provider_id) DO UPDATE SET output_limit_parameter=excluded.output_limit_parameter').run(request.params.id,body.parameter);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.output_limit:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {parameter:body.parameter};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     return {models:db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id)};
@@ -271,7 +282,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare('SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
+    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
     try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
@@ -282,7 +293,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);
     let upstream;
-    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:{model:selected.model_id,messages,stream:true,max_tokens:getSetting('max_output_tokens',2048)}});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
+    const providerBody={model:selected.model_id,messages,stream:true};
+    if(selected.output_limit_parameter!=='none')providerBody[selected.output_limit_parameter]=getSetting('max_output_tokens',2048);
+    try {upstream=await providerStream(selected.endpoint,{credential,signal:controller.signal,body:providerBody});} catch {reply.raw.removeListener('close',cancel);return reply.code(502).send({error:'Provider request failed'});}
     let bytes=0;
     const bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
     upstream.on('error',error=>bounded.destroy(error));

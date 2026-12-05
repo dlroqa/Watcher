@@ -56,5 +56,15 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,429);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
     assert.equal(sent.body.max_tokens,512);
+    const optionUrl=`/api/admin/providers/${provider}/output-limit`;
+    assert.equal((await app.inject({method:'PUT',url:optionUrl,headers,payload:{parameter:'none'}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:optionUrl,headers:adminHeaders,payload:{parameter:'other'}})).statusCode,400);
+    await app.inject({method:'PUT',url:`/api/admin/users/${admin.id}/quota`,headers:adminHeaders,payload:{dailyRequestLimit:3}});
+    assert.equal((await app.inject({method:'PUT',url:optionUrl,headers:adminHeaders,payload:{parameter:'max_completion_tokens'}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
+    assert.equal(sent.body.max_completion_tokens,512);assert.equal(Object.hasOwn(sent.body,'max_tokens'),false);
+    assert.equal((await app.inject({method:'PUT',url:optionUrl,headers:adminHeaders,payload:{parameter:'none'}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers:adminHeaders,payload})).statusCode,200);
+    assert.equal(Object.hasOwn(sent.body,'max_tokens'),false);assert.equal(Object.hasOwn(sent.body,'max_completion_tokens'),false);
   } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
 });
