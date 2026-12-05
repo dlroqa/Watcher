@@ -33,11 +33,18 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
     assert.deepEqual(transportOptions,{endpoint:'https://example.com/mcp',credential:'sensitive-token'});
     const grantUrl=`${url}/${id}/grants/${user.id}`,grantsUrl=`${url}/${id}/grants`;
+    const userUrl='/api/mcp-connections',discoverUrl=`${userUrl}/${id}/tools`;
+    assert.equal((await app.inject({method:'GET',url:userUrl})).statusCode,401);
+    assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[]);
+    assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:userHeaders,payload:{granted:true}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
+    assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[{id,name:'Remote'}]);
+    assert.deepEqual((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json(),{tools:[{name:'test_tool'}]});
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants.length,0);
+    assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
     await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}});
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:true}});
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE user_id=?').get(user.id).n,0);

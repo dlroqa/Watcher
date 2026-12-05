@@ -56,7 +56,7 @@ The administration screen shows the planned remote MCP connector as not implemen
 
 Administrators can prepare remote connection records in the administration screen or through `/api/admin/mcp-connections` (GET, POST with `name`, HTTPS `endpoint`, and optional `credential`, or DELETE by ID). Credentials use the same encryption key and atomic key-rotation procedure as provider credentials and are never returned by the API. Saving a record does not connect to a server. An administrator can explicitly check it to initialize a session and list tool names; this sends its configured credential to the server. Tool execution remains disabled.
 
-Administrators can also prepare per-account permissions on each connection. Suspending an account removes its permissions, and deleting a connection removes its permissions. These settings do not enable tool execution; enforcement must be connected to the future execution path.
+Administrators can also set per-account permissions on each connection. Granted users can see the connection name and explicitly discover its tool names; discovery contacts the configured server with its saved credential. Suspending an account removes its permissions, and deleting a connection removes its permissions. These settings do not enable tool execution; enforcement must also be connected to the future execution path.
 
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data; the connector screen does not imply MCP execution is implemented.
 

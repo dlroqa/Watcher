@@ -226,6 +226,34 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);activeMcpChecks--;}
   });
+  app.get('/api/mcp-connections',async(request,reply)=>{
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    return {connections:db.prepare('SELECT c.id,c.name FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id WHERE g.user_id=? ORDER BY c.name,c.id').all(user.id)};
+  });
+  app.post('/api/mcp-connections/:id/tools',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid request'});
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const connection=getConnection();
+    if(!connection)return reply.code(404).send({error:'Connection unavailable'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    let credential;
+    try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.discover:${connection.id}`,Date.now());
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{
+      const client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      return {tools:tools.map(tool=>({name:tool.name}))};
+    }catch{return reply.code(502).send({error:'MCP connection check failed'});}
+    finally{clearTimeout(timer);activeMcpChecks--;}
+  });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
     return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};

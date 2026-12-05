@@ -21,6 +21,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
   await login(page,'browseruser');
   await expect(page.getByLabel('Message')).toHaveValue('');
+  await page.getByRole('button',{name:'MCP connections'}).click();
+  await expect(page.getByText('No connections are available to your account.')).toBeVisible();
+  await page.getByRole('button',{name:'Back to chat'}).click();
   await expect(page.getByText('Hello from Watcher')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Administration'})).toHaveCount(0);
   await page.getByLabel('Import conversation file').setInputFiles({name:'watcher.json',mimeType:'application/json',buffer:Buffer.from(content)});
