@@ -102,6 +102,24 @@ jobs:
           done
           docker compose -f compose.yaml -f compose.https.yaml logs
           exit 1
+      - name: Verify single-host deployment wiring
+        env:
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          WATCHER_DOMAIN: localhost
+        run: |
+          docker compose -f compose.yaml -f compose.https.yaml down -v
+          trap 'docker compose -p watcher-host-check -f compose.single-host.yaml down -v' EXIT
+          docker compose -p watcher-host-check -f compose.single-host.yaml up -d --build --wait
+          test -z "$(docker compose -p watcher-host-check -f compose.single-host.yaml port watcher 3000)"
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent https://localhost/api/health; then
+              curl --insecure --fail --silent https://localhost/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker compose -p watcher-host-check -f compose.single-host.yaml logs
+          exit 1
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15

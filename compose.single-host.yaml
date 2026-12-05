@@ -1,0 +1,34 @@
+services:
+  watcher:
+    build: .
+    environment:
+      WATCHER_SECRET_KEY: ${WATCHER_SECRET_KEY:?Set WATCHER_SECRET_KEY securely}
+    volumes:
+      - watcher_data:/app/data
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+  caddy:
+    image: caddy:2
+    environment:
+      WATCHER_DOMAIN: ${WATCHER_DOMAIN:?Set WATCHER_DOMAIN to the host name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile.single-host:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      watcher:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  watcher_data:
+  caddy_data:
+  caddy_config:
