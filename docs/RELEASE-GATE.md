@@ -8,7 +8,7 @@ This branch is pre-alpha. Health endpoint and database schema do not constitute 
 - [ ] React chat/admin UI, account-scoped IndexedDB and export.
 - [ ] Docker/Caddy, persistent volume, backup and restore.
 - [ ] CI and integration tests, including cross-account isolation.
-- [ ] Connector runtime authorization and budgets; MCP execution disabled until implemented.
+- [ ] Connector runtime authorization and budgets; review manual MCP execution and integration with chat before release.
 - [ ] Native Memorilla deferred; no claim of latent memory support.
 
 No public service deployment before release gates pass.

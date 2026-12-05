@@ -254,6 +254,40 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);activeMcpChecks--;}
   });
+  app.post('/api/mcp-connections/:id/call',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const connection=getConnection();
+    if(!connection)return reply.code(404).send({error:'Connection unavailable'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    let credential;try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    const day=new Date().toISOString().slice(0,10);
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('INSERT OR IGNORE INTO mcp_usage(user_id,day,calls) VALUES(?,?,0)').run(user.id,day);
+      const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<100').run(user.id,day);
+      if(!count.changes){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily MCP call limit reached'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.call:${connection.id}:${body.name}`,Date.now());
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{
+      const client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      if(!tools.some(tool=>tool.name===body.name))return reply.code(404).send({error:'Tool unavailable'});
+      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      const result=await client.callTool(body.name,body.arguments,controller.signal);
+      if(!sessionUser(db,token)||!getConnection())return reply.code(404).send({error:'Connection unavailable'});
+      return {result};
+    }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
+    finally{clearTimeout(timer);activeMcpChecks--;}
+  });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
     return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};

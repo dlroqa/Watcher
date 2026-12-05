@@ -8,3 +8,4 @@
 .mcp-access{flex-basis:100%;font-size:13px}.mcp-access summary{color:#c7e5bc;cursor:pointer}.mcp-access label{display:block;padding:5px 0}.mcp-access input{display:inline;width:auto;margin:0 5px 0 0}
 
 .mcp-connection{flex-wrap:wrap}
+.admin-page textarea{display:block;width:100%;margin-top:6px;background:#111612;border:1px solid #3a453b;color:#eef4ec;border-radius:7px;padding:9px}.mcp-result{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}

@@ -11,7 +11,7 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
   const oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex'),previous=process.env.WATCHER_SECRET_KEY;
   process.env.WATCHER_SECRET_KEY=oldKey;
   let transportOptions,methods=[];
-  const mcpTransportFactory=(endpoint,options)=>{transportOptions={endpoint,...options};return {request:async message=>{methods.push(message.method);return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[{name:'test_tool',description:'untrusted',inputSchema:{type:'object'}}]}};},notify:async message=>methods.push(message.method)};};
+  const mcpTransportFactory=(endpoint,options)=>{transportOptions={endpoint,...options};return {request:async message=>{methods.push(message.method);return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/call'?{content:[{type:'text',text:'fixture result'}]}:{tools:[{name:'test_tool',description:'untrusted',inputSchema:{type:'object'}}]}};},notify:async message=>methods.push(message.method)};};
   const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
@@ -33,18 +33,25 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
     assert.deepEqual(transportOptions,{endpoint:'https://example.com/mcp',credential:'sensitive-token'});
     const grantUrl=`${url}/${id}/grants/${user.id}`,grantsUrl=`${url}/${id}/grants`;
-    const userUrl='/api/mcp-connections',discoverUrl=`${userUrl}/${id}/tools`;
+    const userUrl='/api/mcp-connections',discoverUrl=`${userUrl}/${id}/tools`,callUrl=`${userUrl}/${id}/call`,payload={name:'test_tool',arguments:{value:'test'}};
     assert.equal((await app.inject({method:'GET',url:userUrl})).statusCode,401);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[]);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,404);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:userHeaders,payload:{granted:true}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[{id,name:'Remote'}]);
     assert.deepEqual((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json(),{tools:[{name:'test_tool'}]});
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,name:'unknown'}})).statusCode,404);
+    const called=await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload});
+    assert.equal(called.statusCode,200);assert.equal(called.json().result.content[0].text,'fixture result');
+    db.prepare('UPDATE mcp_usage SET calls=100 WHERE user_id=?').run(user.id);
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,429);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants.length,0);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,404);
     await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}});
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:true}});
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE user_id=?').get(user.id).n,0);

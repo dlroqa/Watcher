@@ -54,7 +54,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Administration'}).click();
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
-  await expect(page.getByText('server · not implemented')).toBeVisible();
+  await expect(page.getByText('server · manual tools available')).toBeVisible();
   await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});
   const connectionName=`MCP ${testInfo.project.name}`;
   await page.getByLabel('MCP connection name').fill(connectionName);
@@ -70,6 +70,18 @@ test('administrator creates an account through the interface',async({page},testI
   const access=page.getByLabel(`MCP access for browseruser to ${connectionName}`);
   await access.click();await expect(access).toBeChecked();
   await access.click();await expect(access).not.toBeChecked();
+  const ownAccess=page.getByLabel(`MCP access for browseradmin to ${connectionName}`);
+  await ownAccess.click();await expect(ownAccess).toBeChecked();
+  await page.getByRole('button',{name:'Back to chat'}).click();
+  await page.getByRole('button',{name:'MCP connections'}).click();
+  await page.getByRole('button',{name:'Discover tools'}).click();
+  await page.getByRole('button',{name:'Select fixture_tool'}).click();
+  await page.getByLabel('Tool arguments').fill('{"input":"synthetic"}');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Review and run'}).click();
+  await expect(page.getByText('fixture result')).toBeVisible();
+  await page.getByRole('button',{name:'Back to chat'}).click();
+  await page.getByRole('button',{name:'Administration'}).click();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
   await expect(page.getByText('MCP connection deleted.')).toBeVisible();
