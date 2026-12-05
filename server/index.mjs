@@ -5,6 +5,8 @@ import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
+import {createMcpClient} from './mcp-client.mjs';
+import {createMcpTransport} from './mcp-transport.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -28,12 +30,13 @@ function providerDetails(name,endpoint){
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
   return {name:name.trim(),endpoint:url.href};
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
   const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
   const connectors=connectorRegistry;
+  let activeMcpChecks=0;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
     if(!request.url.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(request.method))return;
@@ -186,6 +189,25 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.delete:${request.params.id}`,Date.now());
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.post('/api/admin/mcp-connections/:id/check',{preHandler:admin},async(request,reply)=>{
+    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid check request'});
+    const connection=db.prepare('SELECT id,endpoint,credential_ciphertext FROM mcp_connections WHERE id=?').get(request.params.id);
+    if(!connection)return reply.code(404).send({error:'Connection not found'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
+    let credential;
+    try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
+    db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.check:${connection.id}`,Date.now());
+    activeMcpChecks++;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{
+      const client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
+      await client.initialize(controller.signal);
+      const tools=await client.listTools(controller.signal);
+      if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(connection.id))return reply.code(409).send({error:'Connection was deleted during check'});
+      return {tools:tools.map(tool=>({name:tool.name}))};
+    }catch{return reply.code(502).send({error:'MCP connection check failed'});}
+    finally{clearTimeout(timer);activeMcpChecks--;}
   });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});

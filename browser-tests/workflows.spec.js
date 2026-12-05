@@ -61,6 +61,8 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('MCP connection saved.')).toBeVisible();
   await expect(page.getByLabel('MCP bearer token')).toHaveValue('');
   await expect(page.getByText(connectionName,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
+  await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
   await expect(page.getByText('MCP connection deleted.')).toBeVisible();

@@ -10,7 +10,9 @@ import {rotateProviderKey} from '../server/rotate-key.mjs';
 test('MCP connection management is admin-only, encrypts credentials and rotates keys atomically',async()=>{
   const oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex'),previous=process.env.WATCHER_SECRET_KEY;
   process.env.WATCHER_SECRET_KEY=oldKey;
-  const db=openDatabase(':memory:'),app=buildApp(db);
+  let transportOptions,methods=[];
+  const mcpTransportFactory=(endpoint,options)=>{transportOptions={endpoint,...options};return {request:async message=>{methods.push(message.method);return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[{name:'test_tool',description:'untrusted',inputSchema:{type:'object'}}]}};},notify:async message=>methods.push(message.method)};};
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'});
@@ -23,6 +25,13 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     const id=created.json().connection.id,row=db.prepare('SELECT * FROM mcp_connections WHERE id=?').get(id);
     assert.notEqual(row.credential_ciphertext,'sensitive-token');assert.equal(decryptCredential(row.credential_ciphertext,`mcp:${id}`,oldKey),'sensitive-token');
     assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).body.includes('sensitive-token'),false);
+    const checkUrl=`${url}/${id}/check`;
+    assert.equal((await app.inject({method:'POST',url:checkUrl,headers:userHeaders,payload:{}})).statusCode,403);
+    assert.deepEqual(methods,[]);
+    const checked=await app.inject({method:'POST',url:checkUrl,headers:adminHeaders,payload:{}});
+    assert.equal(checked.statusCode,200);assert.deepEqual(checked.json(),{tools:[{name:'test_tool'}]});
+    assert.deepEqual(methods,['initialize','notifications/initialized','tools/list']);
+    assert.deepEqual(transportOptions,{endpoint:'https://example.com/mcp',credential:'sensitive-token'});
     assert.throws(()=>rotateProviderKey(db,randomBytes(32).toString('hex'),newKey));
     assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,row.credential_ciphertext);
     rotateProviderKey(db,oldKey,newKey);
