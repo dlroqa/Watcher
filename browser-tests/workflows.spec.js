@@ -63,7 +63,7 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText(connectionName,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
-  await page.getByText('Account access',{exact:true}).click();
+  await page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})}).getByText('Account access',{exact:true}).click();
   const access=page.getByLabel(`MCP access for browseruser to ${connectionName}`);
   await access.check();await expect(access).toBeChecked();
   await access.uncheck();await expect(access).not.toBeChecked();
