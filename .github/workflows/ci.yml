@@ -110,7 +110,8 @@ jobs:
           docker compose -f compose.yaml -f compose.https.yaml down -v
           trap 'docker compose -p watcher-host-check -f compose.single-host.yaml down -v' EXIT
           docker compose -p watcher-host-check -f compose.single-host.yaml up -d --build --wait
-          test -z "$(docker compose -p watcher-host-check -f compose.single-host.yaml port watcher 3000)"
+          watcher_id=$(docker compose -p watcher-host-check -f compose.single-host.yaml ps -q watcher)
+          docker inspect "$watcher_id" --format '{{json .HostConfig.PortBindings}}' | python3 -c 'import json,sys; assert not json.load(sys.stdin), "Watcher must not publish ports"'
           for i in $(seq 1 30); do
             if curl --insecure --fail --silent https://localhost/api/health; then
               curl --insecure --fail --silent https://localhost/ | grep -q '<div id="root">'
