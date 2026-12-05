@@ -29,6 +29,17 @@ test('provider configuration requires an admin and never returns credentials',as
     const id=response.json().provider.id;
     const stored=db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext;
     assert.equal(decryptCredential(stored,id),payload.credential);
+    const detailsUrl=`/api/admin/providers/${id}/details`;
+    const userHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    assert.equal((await app.inject({method:'PUT',url:detailsUrl,headers:userHeaders,payload:{name:'Other',endpoint:'https://other.example'}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:detailsUrl,headers,payload:{name:'Other',endpoint:'https://127.0.0.1/'}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:detailsUrl,headers,payload:{name:'Other',endpoint:'https://example.com/?key=secret'}})).statusCode,400);
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    response=await app.inject({method:'PUT',url:detailsUrl,headers,payload:{name:'Renamed',endpoint:payload.endpoint}});
+    assert.equal(response.json().provider.enabled,1);
+    response=await app.inject({method:'PUT',url:detailsUrl,headers,payload:{name:'Renamed',endpoint:'https://other.example/v1/chat'}});
+    assert.equal(response.statusCode,200);assert.equal(response.json().provider.enabled,0);assert.ok(!response.body.includes(payload.credential));
+    assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext,stored);
     response=await app.inject({method:'GET',url:'/api/admin/providers',headers});
     assert.ok(!response.body.includes('credential')); assert.ok(!response.body.includes(payload.credential));
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'replacement'}})).statusCode,204);

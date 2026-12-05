@@ -50,6 +50,12 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · not implemented')).toBeVisible();
+  await page.getByText('Edit provider details').click();
+  await page.getByLabel('URL for Test provider').fill(`https://example.com/${testInfo.project.name}/chat`);
+  await page.getByRole('button',{name:'Save provider details'}).click();
+  await expect(page.getByText('Provider details saved. A changed URL disables the provider.')).toBeVisible();
+  await page.getByRole('button',{name:'Enable',exact:true}).click();
+  await expect(page.getByText('Provider enabled.')).toBeVisible();
   await page.getByLabel('Output limit field for Test provider').selectOption('max_completion_tokens');
   await expect(page.getByText('Provider output field updated.')).toBeVisible();
   await expect(page.getByLabel('Output limit field for Test provider')).toHaveValue('max_completion_tokens');

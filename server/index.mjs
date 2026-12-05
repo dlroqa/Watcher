@@ -22,6 +22,12 @@ function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
+function providerDetails(name,endpoint){
+  if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
+  let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid endpoint');}
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
+  return {name:name.trim(),endpoint:url.href};
+}
 export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
@@ -213,6 +219,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
   app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id ORDER BY p.name").all()}));
+  app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||!Object.hasOwn(body,'name')||!Object.hasOwn(body,'endpoint'))return reply.code(400).send({error:'Invalid provider'});
+    let details;try{details=providerDetails(body.name,body.endpoint);}catch(error){return reply.code(400).send({error:error.message});}
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing=db.prepare('SELECT endpoint,enabled FROM providers WHERE id=?').get(request.params.id);
+      if(!existing){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      const enabled=existing.endpoint===details.endpoint?existing.enabled:0;
+      db.prepare('UPDATE providers SET name=?,endpoint=?,enabled=? WHERE id=?').run(details.name,details.endpoint,enabled,request.params.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.details:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {provider:{id:request.params.id,...details,enabled}};
+    } catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.put('/api/admin/providers/:id/output-limit',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!['max_tokens','max_completion_tokens','none'].includes(body.parameter))return reply.code(400).send({error:'Invalid output limit parameter'});
@@ -305,20 +325,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
     const {name,endpoint,credential}=request.body||{};
-    if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048||typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
-    let url;
-    try {url=new URL(endpoint);} catch {return reply.code(400).send({error:'Invalid endpoint'});}
-    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash) return reply.code(400).send({error:'Endpoint must be an HTTPS URL without credentials, query or fragment'});
+    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
+    let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
     const id=randomUUID();
     let ciphertext;
     try {ciphertext=encryptCredential(credential,id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,name.trim(),url.href,ciphertext);
+      db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,details.name,details.endpoint,ciphertext);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.create:${id}`,Date.now());
       db.exec('COMMIT');
     } catch(error){db.exec('ROLLBACK');throw error;}
-    return reply.code(201).send({provider:{id,name:name.trim(),endpoint:url.href,enabled:0}});
+    return reply.code(201).send({provider:{id,...details,enabled:0}});
   });
   app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
     const credential=request.body?.credential;
