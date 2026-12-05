@@ -28,6 +28,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS mcp_connections(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT);
   CREATE TABLE IF NOT EXISTS mcp_grants(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connection_id,user_id));
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
+  CREATE TABLE IF NOT EXISTS mcp_leases(id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
   INSERT OR IGNORE INTO schema_migrations VALUES(2);
   INSERT OR IGNORE INTO schema_migrations VALUES(3);
@@ -38,6 +39,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(8);
   INSERT OR IGNORE INTO schema_migrations VALUES(9);
   INSERT OR IGNORE INTO schema_migrations VALUES(10);
+  INSERT OR IGNORE INTO schema_migrations VALUES(11);
   COMMIT;`);
   return db;
 }

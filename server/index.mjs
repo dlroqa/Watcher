@@ -8,6 +8,7 @@ import {createConnectorCatalog} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
 import {createMcpTransport} from './mcp-transport.mjs';
 import {validateMcpArguments} from './mcp-schema.mjs';
+import {acquireMcpLease,releaseMcpLease} from './mcp-leases.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -237,6 +238,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let credential;
     try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
     db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.check:${connection.id}`,Date.now());
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);let client;
     try{
@@ -246,7 +249,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(connection.id))return reply.code(409).send({error:'Connection was deleted during check'});
       return {tools:tools.map(tool=>({name:tool.name}))};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
-    finally{clearTimeout(timer);try{await client?.close();}catch{}activeMcpChecks--;}
+    finally{clearTimeout(timer);try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.get('/api/mcp-connections',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
@@ -267,6 +270,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let credential;
     try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
     db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.discover:${connection.id}`,Date.now());
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);let client;
     try{
@@ -277,7 +282,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
       return {tools:tools.map(mcpReview)};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
-    finally{clearTimeout(timer);try{await client?.close();}catch{}activeMcpChecks--;}
+    finally{clearTimeout(timer);try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.post('/api/mcp-connections/:id/call',async(request,reply)=>{
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
@@ -299,6 +304,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.call:${connection.id}:${body.name}`,Date.now());
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
+    const lease=acquireMcpLease(db);
+    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);let client;
     try{
@@ -318,7 +325,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
       return {result};
     }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
-    finally{clearTimeout(timer);try{await client?.close();}catch{}activeMcpChecks--;}
+    finally{clearTimeout(timer);try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});

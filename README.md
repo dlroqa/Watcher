@@ -77,3 +77,5 @@ No persistent server-side conversation archive. Active prompts and selected cont
 - https://github.com/janhq/jan
 - https://github.com/snap-stanford/memorilla
 - https://github.com/modelcontextprotocol/typescript-sdk
+
+MCP outbound work is limited to two simultaneous operations across Watcher instances sharing the same SQLite database. Slots use 30-second leases so a crashed process cannot hold one indefinitely; operations have a 20-second deadline plus up to two seconds for session cleanup. As with any expiring lease, a process paused beyond the lease can temporarily exceed the limit when it resumes.
