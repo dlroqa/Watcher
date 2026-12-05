@@ -53,6 +53,18 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · not implemented')).toBeVisible();
   await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});
+  const connectionName=`MCP ${testInfo.project.name}`;
+  await page.getByLabel('MCP connection name').fill(connectionName);
+  await page.getByLabel('MCP server URL').fill('https://example.com/mcp');
+  await page.getByLabel('MCP bearer token').fill('synthetic-test-token');
+  await page.getByRole('button',{name:'Save MCP connection'}).click();
+  await expect(page.getByText('MCP connection saved.')).toBeVisible();
+  await expect(page.getByLabel('MCP bearer token')).toHaveValue('');
+  await expect(page.getByText(connectionName,{exact:true})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
+  await expect(page.getByText('MCP connection deleted.')).toBeVisible();
+  await expect(page.getByText(connectionName,{exact:true})).toHaveCount(0);
   await page.getByText('Edit provider details').click();
   await page.getByRole('heading',{name:'Providers'}).locator('..').screenshot({path:testInfo.outputPath('provider-settings.png')});
   await page.getByLabel('URL for Test provider').fill(`https://example.com/${testInfo.project.name}/chat`);
