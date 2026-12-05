@@ -23,3 +23,15 @@ test('key rotation updates all credentials atomically and rejects wrong keys',()
     assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='provider.key_rotation'").get().n,1);
   } finally {db.close();}
 });
+
+test('key rotation refuses a newer schema before changing any credentials',()=>{
+  const db=openDatabase(':memory:'),oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex');
+  try{
+    const ciphertext=encryptCredential('secret','provider',oldKey);
+    db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run('provider','Provider','https://example.com',ciphertext);
+    db.prepare('INSERT INTO schema_migrations VALUES(?)').run(999);
+    assert.throws(()=>rotateProviderKey(db,oldKey,newKey),/not supported by this version/);
+    assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get('provider').credential_ciphertext,ciphertext);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='provider.key_rotation'").get().n,0);
+  }finally{db.close();}
+});

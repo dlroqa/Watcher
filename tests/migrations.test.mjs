@@ -46,7 +46,7 @@ test('a newer database schema is rejected without altering its version or record
   const dir=mkdtempSync(join(tmpdir(),'watcher-newer-')),path=join(dir,'watcher.sqlite');
   try{
     const db=openDatabase(path);db.prepare('INSERT INTO settings VALUES(?,?)').run('marker','keep');db.prepare('INSERT INTO schema_migrations VALUES(?)').run(999);db.close();
-    assert.throws(()=>openDatabase(path),/newer than this version/);
+    assert.throws(()=>openDatabase(path),/not supported by this version/);
     const raw=new DatabaseSync(path,{readOnly:true});try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,999);assert.equal(raw.prepare('SELECT value FROM settings WHERE key=?').get('marker').value,'keep');}finally{raw.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });

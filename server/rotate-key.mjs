@@ -3,12 +3,14 @@ import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {encryptCredential,decryptCredential,parseSecretKey} from './secrets.mjs';
+import {assertSupportedSchema} from './database.mjs';
 
 export function rotateProviderKey(db,oldKey,newKey){
   const oldBytes=parseSecretKey(oldKey),newBytes=parseSecretKey(newKey);
   if(oldBytes.equals(newBytes))throw new Error('New key must differ from old key');
   db.exec('BEGIN IMMEDIATE');
   try {
+    assertSupportedSchema(db);
     const providers=db.prepare('SELECT id,credential_ciphertext FROM providers').all();
     const update=db.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?');
     for(const provider of providers){

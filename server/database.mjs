@@ -1,6 +1,14 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
+export const CURRENT_SCHEMA_VERSION=11;
+export function assertSupportedSchema(db,{allowEmpty=false}={}){
+  const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+  if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
+  const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
+  if(version===null){if(allowEmpty)return;throw new Error('Database schema version is missing');}
+  if(!Number.isInteger(version)||version<1||version>CURRENT_SCHEMA_VERSION)throw new Error('Database schema is not supported by this version of Watcher');
+}
 export function openDatabase(path) {
   if(path!==':memory:') {
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
@@ -10,10 +18,7 @@ export function openDatabase(path) {
   const db=new DatabaseSync(path);
   try{
   db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; BEGIN IMMEDIATE;');
-  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get()){
-    const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
-    if(version!==null&&(!Number.isInteger(version)||version>11))throw new Error('Database schema is newer than this version of Watcher');
-  }
+  assertSupportedSchema(db,{allowEmpty:true});
   db.exec(`
   CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','user')), suspended INTEGER NOT NULL DEFAULT 0);
