@@ -6,7 +6,14 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Message').fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
-  await page.screenshot({path:testInfo.outputPath('chat.png'),fullPage:true});
+  if(testInfo.project.name==='mobile'){
+    await page.getByRole('button',{name:'Hide navigation'}).click();
+    await expect(page.getByRole('button',{name:'Show navigation'})).toHaveAttribute('aria-expanded','false');
+    await expect(page.getByRole('button',{name:'New conversation'})).toBeHidden();
+    await page.screenshot({path:testInfo.outputPath('chat.png'),fullPage:true});
+    await page.getByRole('button',{name:'Show navigation'}).click();
+    await expect(page.getByRole('button',{name:'New conversation'})).toBeVisible();
+  }else await page.screenshot({path:testInfo.outputPath('chat.png'),fullPage:true});
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await expect(page.getByLabel('Daily usage')).toContainText('requests today');
   await page.reload();
