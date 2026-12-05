@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       WATCHER_SECRET_KEY: ${WATCHER_SECRET_KEY:?Set WATCHER_SECRET_KEY securely}
+      WATCHER_DB_PATH: ${WATCHER_DB_PATH:-/app/data/watcher.sqlite}
     volumes:
       - watcher_data:/app/data
     restart: unless-stopped

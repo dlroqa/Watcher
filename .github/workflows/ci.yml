@@ -121,6 +121,14 @@ jobs:
               curl --insecure --fail --silent -c "$cookie_file" -D "$header_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' -H 'origin: https://localhost' --data '{"username":"ciadmin","password":"synthetic-ci-password"}' https://localhost/api/auth/login | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["role"] == "admin"'
               python3 -c 'import sys; h=open(sys.argv[1]).read().lower(); assert "set-cookie: watcher_session=" in h and "; secure" in h and "; httponly" in h and "samesite=strict" in h' "$header_file"
               curl --insecure --fail --silent -b "$cookie_file" https://localhost/api/auth/me | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["username"] == "ciadmin"'
+              docker compose -p watcher-host-check -f compose.single-host.yaml exec -T watcher node server/backup.mjs backup /app/data/watcher.sqlite /app/data/snapshot.sqlite
+              docker compose -p watcher-host-check -f compose.single-host.yaml stop
+              docker compose -p watcher-host-check -f compose.single-host.yaml run --rm --no-deps -T watcher node server/backup.mjs restore /app/data/snapshot.sqlite /app/data/restored.sqlite --invalidate-access
+              export WATCHER_DB_PATH=/app/data/restored.sqlite
+              docker compose -p watcher-host-check -f compose.single-host.yaml up -d --wait
+              code=$(curl --insecure --silent -o /dev/null -w '%{http_code}' -b "$cookie_file" https://localhost/api/auth/me)
+              test "$code" = 401
+              curl --insecure --fail --silent -H 'content-type: application/json' -H 'x-watcher-request: 1' -H 'origin: https://localhost' --data '{"username":"ciadmin","password":"synthetic-ci-password"}' https://localhost/api/auth/login | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["role"] == "admin"'
               exit 0
             fi
             sleep 1
