@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+import {acquireLocalLease,releaseLocalLease} from '../server/local-inference-leases.mjs';
+
+test('administrator registers an operator-bound local provider without credentials',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-local-api-')),socket=join(dir,'engine.sock');let seen;
+  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: {"choices":[{"delta":{"content":"local"}}]}\n\ndata: [DONE]\n\n');});
+  engine.listen(socket);await once(engine,'listening');const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:socket});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:uh,payload:{type:'local-socket',name:'Local'}})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local',endpoint:'http://127.0.0.1'}})).statusCode,400);
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local'}});assert.equal(created.statusCode,201);
+    const id=created.json().provider.id;
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers:ah,payload:{credential:'secret'}})).statusCode,409);
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/details`,headers:ah,payload:{name:'Changed',endpoint:'https://example.com'}})).statusCode,409);
+    const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers:ah,payload:{model:'fixture'}});const model=registered.json().model.id;
+    const chat={method:'POST',url:'/api/chat/completions',headers:uh,payload:{model,messages:[{role:'user',content:'hello'}]}};
+    assert.equal((await app.inject(chat)).statusCode,404);
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
+    const result=await app.inject(chat);assert.equal(result.statusCode,200);assert.match(result.body,/local/);
+    assert.equal(seen.url,'/v1/chat/completions');assert.equal(seen.authorization,undefined);assert.equal(seen.body.model,'fixture');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+    assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
+    const one=acquireLocalLease(db),two=acquireLocalLease(db);assert.ok(one&&two);assert.equal((await app.inject(chat)).statusCode,429);releaseLocalLease(db,one);releaseLocalLease(db,two);
+  }finally{await app.close();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
+
+test('local provider registration requires operator configuration',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:''});
+  try{const admin=await createUser(db,'admin','admin-password-long','admin');const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Local'}})).statusCode,503);}
+  finally{await app.close();}
+});

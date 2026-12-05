@@ -4,6 +4,8 @@ import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} 
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {createOpenAIProvider} from './openai-provider.mjs';
+import {createLocalInferenceTransport} from './local-inference-transport.mjs';
+import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -55,13 +57,15 @@ function watchMcpAccess(db,token,userId,connection,getConnection,controller){
   timer.unref();
   return ()=>clearInterval(timer);
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||''}={}) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||'',localInferenceSocket=process.env.WATCHER_LOCAL_INFERENCE_SOCKET||''}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
   const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
   const connectors=connectorRegistry;
   const inferenceProvider=createOpenAIProvider(providerStream);
+  const localTransport=localInferenceSocket?createLocalInferenceTransport({socketPath:localInferenceSocket}):null;
+  const localProvider=localTransport?createOpenAIProvider((_endpoint,{body,signal})=>localTransport({body,signal})):null;
   let activeMcpChecks=0;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
@@ -421,8 +425,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id ORDER BY p.name").all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id ORDER BY p.name").all()}));
   app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
+    if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local provider endpoint is managed by the operator'});
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||!Object.hasOwn(body,'name')||!Object.hasOwn(body,'endpoint'))return reply.code(400).send({error:'Invalid provider'});
     let details;try{details=providerDetails(body.name,body.endpoint);}catch(error){return reply.code(400).send({error:error.message});}
@@ -505,13 +510,16 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
+    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
-    try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
+    if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
+    else try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
     const day=new Date().toISOString().slice(0,10);
     const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
+    const localLease=selected.is_local?acquireLocalLease(db):null;
+    if(selected.is_local&&!localLease)return reply.code(429).send({error:'Too many local inference requests in progress'});
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);
@@ -521,8 +529,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session revoked'));}
     };
     const timer=setInterval(checkSession,1000);timer.unref();
-    const cleanup=()=>{clearInterval(timer);reply.raw.removeListener('close',cancel);};
-    try {upstream=await inferenceProvider.stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
+    let cleaned=false;
+    const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
+    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;
@@ -533,6 +542,17 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.send(upstream.pipe(bounded));
   });
   app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
+    if(request.body?.type==='local-socket'){
+      const body=request.body;
+      if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['type','name'].includes(k))||typeof body.name!=='string'||!body.name.trim()||body.name.length>100)return reply.code(400).send({error:'Invalid local provider'});
+      if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});
+      const id=randomUUID(),name=body.name.trim();
+      db.exec('BEGIN IMMEDIATE');
+      try{db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,name,'local-socket','');db.prepare('INSERT INTO local_providers(provider_id) VALUES(?)').run(id);db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.create:${id}`,Date.now());db.exec('COMMIT');}
+      catch(error){db.exec('ROLLBACK');throw error;}
+      return reply.code(201).send({provider:{id,name,endpoint:'local-socket',type:'local-socket',enabled:0}});
+    }
+    if(request.body?.type!==undefined&&request.body.type!=='openai-compatible')return reply.code(400).send({error:'Invalid provider type'});
     const {name,endpoint,credential}=request.body||{};
     if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
     let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
@@ -548,6 +568,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.code(201).send({provider:{id,...details,enabled:0}});
   });
   app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
+    if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local providers do not use credentials'});
     const credential=request.body?.credential;
     if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid credential'});
     const provider=db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id);
