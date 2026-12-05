@@ -68,6 +68,8 @@ Administrators can replace or remove a saved MCP bearer token without deleting t
 
 For servers that issue MCP session IDs, Watcher attempts to terminate each session after a check, discovery, or call. Cleanup is time-limited and best effort; a server may refuse or fail to receive it.
 
+Users can stop an in-progress MCP request. Watcher cancels its outbound work when possible, but a remote tool may already have completed or continued; check the remote outcome before retrying a stopped call.
+
 MCP discovery is limited to ten attempts per account per minute, separately from administrator connection checks. These limits are shared through the database and include failed attempts.
 
 GitHub Actions uploads the `browser-test-results` artifact with desktop and mobile screenshots of sign-in, chat, administration, provider settings and the connector catalog. These use isolated synthetic test data.

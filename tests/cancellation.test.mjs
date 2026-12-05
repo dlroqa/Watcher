@@ -37,3 +37,24 @@ test('disconnecting a streaming client cancels the provider request',async()=>{
     assert.equal(upstream.destroyed,true);
   } finally {app.server.closeAllConnections();await app.close();delete process.env.WATCHER_SECRET_KEY;}
 });
+
+test('disconnecting an MCP client cancels the outbound request and releases its slot',async()=>{
+  const db=openDatabase(':memory:');let onStarted,onAborted,onClosed;
+  const started=new Promise(resolve=>{onStarted=resolve;}),aborted=new Promise(resolve=>{onAborted=resolve;}),closed=new Promise(resolve=>{onClosed=resolve;});
+  const mcpTransportFactory=()=>({request:async(_message,{signal})=>{onStarted();return await new Promise((resolve,reject)=>{if(signal.aborted){onAborted();reject(signal.reason);}else signal.addEventListener('abort',()=>{onAborted();reject(signal.reason);},{once:true});});},notify:async()=>{},close:async()=>{onClosed();}});
+  const app=buildApp(db,{mcpTransportFactory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('mcp','Fixture','https://example.com/mcp');
+    db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('mcp',user.id,admin.id,Date.now());
+    const cookie=`watcher_session=${issueSession(db,user.id)}`;await app.listen({host:'127.0.0.1',port:0});
+    const body='{}';
+    const req=request({host:'127.0.0.1',port:app.server.address().port,path:'/api/mcp-connections/mcp/tools',method:'POST',headers:{cookie,'content-type':'application/json','x-watcher-request':'1','content-length':Buffer.byteLength(body)}});
+    req.on('error',()=>{});req.end(body);await started;req.destroy();
+    await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('MCP transport was not cancelled')),3000))]);
+    await closed;
+    // Cleanup occurs immediately after transport.close; allow its continuation to run.
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
+  }finally{app.server.closeAllConnections();await app.close();}
+});

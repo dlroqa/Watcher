@@ -92,6 +92,11 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
+  await page.getByLabel('Tool arguments').fill('{"wait":true}');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Review and run'}).click();
+  await page.getByRole('button',{name:'Stop MCP request'}).click();
+  await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');
   await page.getByLabel('Tool arguments').fill('{"input":"synthetic"}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
