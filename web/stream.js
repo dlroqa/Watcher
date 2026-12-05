@@ -1,3 +1,6 @@
+/** @param {ReadableStream<Uint8Array>} stream
+ * @param {(text:string)=>void} onText
+ */
 export async function readChatStream(stream,onText){
   const reader=stream.getReader(),decoder=new TextDecoder();
   let pending='',answer='',complete=false;
@@ -5,7 +8,7 @@ export async function readChatStream(stream,onText){
     while(!complete){
       const {value,done}=await reader.read();
       pending+=decoder.decode(value||new Uint8Array(),{stream:!done});
-      const events=pending.split(/\r?\n\r?\n/);pending=events.pop();
+      const events=pending.split(/\r?\n\r?\n/);pending=events.pop()??'';
       for(const event of events){
         const data=event.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).replace(/^ /,'')).join('\n');
         if(!data)continue;

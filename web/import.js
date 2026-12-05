@@ -1,3 +1,8 @@
+/**
+ * @param {{format:string,version:number,conversations:Array<{title:string,updated:number,messages:Array<{role:string,content:string}>}>}} data
+ * @param {string} userId
+ * @param {()=>string} makeId
+ */
 export function validateImport(data,userId,makeId=()=>crypto.randomUUID()){
   if(!data||data.format!=='watcher-conversations'||data.version!==1||!Array.isArray(data.conversations)||data.conversations.length>1000) throw new Error('This is not a supported Watcher export.');
   return data.conversations.map(chat=>{

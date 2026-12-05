@@ -10,7 +10,8 @@
     "test": "node --test",
     "start": "node server/index.mjs",
     "build": "vite build",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "argon2": "^0.45.2",
@@ -20,6 +21,7 @@
     "vite": "^8.4.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2"
+    "@playwright/test": "^1.65.2",
+    "typescript": "^7.0.2"
   }
 }

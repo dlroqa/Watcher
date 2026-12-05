@@ -1,5 +1,7 @@
 // Send the newest contiguous suffix that fits the gateway limits, preserving local history.
+/** @param {{role:string,content:string}[]} messages */
 export function selectContext(messages){
+  /** @type {{role:string,content:string}[]} */
   const selected=[];
   for(let i=messages.length-1;i>=0&&selected.length<50;i--){
     const message=messages[i];
