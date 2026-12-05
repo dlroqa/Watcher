@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
-import {createUser, hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream} from './outbound.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
@@ -132,6 +132,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     request.adminUser=user;
   };
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
+  app.get('/api/admin/audit',{preHandler:admin},async(request,reply)=>{
+    const before=request.query.before;
+    if(before!==undefined&&(!/^[1-9][0-9]*$/.test(before)||!Number.isSafeInteger(Number(before))))return reply.code(400).send({error:'Invalid audit cursor'});
+    const rows=db.prepare('SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? ORDER BY a.id DESC LIMIT 51').all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before));
+    const more=rows.length>50,events=rows.slice(0,50);
+    return {events,nextBefore:more?events.at(-1).id:null};
+  });
   app.put('/api/admin/users/:id/quota',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'dailyRequestLimit')||(body.dailyRequestLimit!==null&&(!Number.isInteger(body.dailyRequestLimit)||body.dailyRequestLimit<1||body.dailyRequestLimit>10000)))return reply.code(400).send({error:'Invalid account limit'});
@@ -233,9 +240,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.patch('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
     if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
-    const result=db.prepare('UPDATE providers SET enabled=? WHERE id=?').run(Number(request.body.enabled),request.params.id);
-    if(!result.changes) return reply.code(404).send({error:'Provider not found'});
-    return {enabled:request.body.enabled};
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=db.prepare('UPDATE providers SET enabled=? WHERE id=?').run(Number(request.body.enabled),request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.${request.body.enabled?'enable':'disable'}:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return {enabled:request.body.enabled};
+    } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/models',async(request,reply)=>{
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
@@ -301,11 +312,15 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
     const {username,password,role='user'}=request.body||{};
     if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
+    const user={id:randomUUID(),username:username.toLowerCase(),role},hash=await hashPassword(password);
+    db.exec('BEGIN IMMEDIATE');
     try {
-      const user=await createUser(db,username,password,role);
+      db.prepare('INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)').run(user.id,user.username,hash,role);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.create:${user.id}`,Date.now());
+      db.exec('COMMIT');
       return reply.code(201).send({user});
     } catch(error) {
+      db.exec('ROLLBACK');
       if(error.code==='ERR_SQLITE_ERROR' && String(error.message).includes('UNIQUE constraint failed')) return reply.code(409).send({error:'Username already exists'});
       throw error;
     }
