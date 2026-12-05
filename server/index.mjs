@@ -162,6 +162,31 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
+  app.get('/api/admin/mcp-connections',{preHandler:admin},async()=>({connections:db.prepare('SELECT id,name,endpoint,credential_ciphertext IS NOT NULL AS has_credential FROM mcp_connections ORDER BY name,id').all()}));
+  app.post('/api/admin/mcp-connections',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['name','endpoint','credential'].includes(key)))return reply.code(400).send({error:'Invalid connection'});
+    const {name,endpoint,credential}=body;
+    if(credential!==undefined&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential)))return reply.code(400).send({error:'Invalid credential'});
+    let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
+    const id=randomUUID();let ciphertext=null;
+    if(credential!==undefined){try{ciphertext=encryptCredential(credential,`mcp:${id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      db.prepare('INSERT INTO mcp_connections(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run(id,details.name,details.endpoint,ciphertext);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.create:${id}`,Date.now());
+      db.exec('COMMIT');return reply.code(201).send({connection:{id,...details,has_credential:Number(ciphertext!==null)}});
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.delete('/api/admin/mcp-connections/:id',{preHandler:admin},async(request,reply)=>{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=db.prepare('DELETE FROM mcp_connections WHERE id=?').run(request.params.id);
+      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.delete:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
     return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};

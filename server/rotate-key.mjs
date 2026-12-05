@@ -15,6 +15,15 @@ export function rotateProviderKey(db,oldKey,newKey){
       const plaintext=decryptCredential(provider.credential_ciphertext,provider.id,oldKey);
       update.run(encryptCredential(plaintext,provider.id,newKey),provider.id);
     }
+    // Older databases may not yet have the MCP table when rotated offline.
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_connections'").get()){
+      const connections=db.prepare('SELECT id,credential_ciphertext FROM mcp_connections WHERE credential_ciphertext IS NOT NULL').all();
+      const updateConnection=db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?');
+      for(const connection of connections){
+        const context=`mcp:${connection.id}`;
+        updateConnection.run(encryptCredential(decryptCredential(connection.credential_ciphertext,context,oldKey),context,newKey),connection.id);
+      }
+    }
     db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(NULL,?,?)').run('provider.key_rotation',Date.now());
     db.exec('COMMIT');return providers.length;
   } catch(error){db.exec('ROLLBACK');throw error;}
@@ -28,7 +37,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
       if(!process.env.WATCHER_OLD_SECRET_KEY||!process.env.WATCHER_NEW_SECRET_KEY)throw new Error('Set WATCHER_OLD_SECRET_KEY and WATCHER_NEW_SECRET_KEY');
       db=new DatabaseSync(path);db.exec('PRAGMA busy_timeout=5000');
       const count=rotateProviderKey(db,process.env.WATCHER_OLD_SECRET_KEY,process.env.WATCHER_NEW_SECRET_KEY);
-      console.log(`Rotated ${count} provider credential(s). Configure WATCHER_SECRET_KEY to the new key before restarting.`);
+      console.log(`Rotated credentials for ${count} provider(s) and all configured MCP connections. Configure WATCHER_SECRET_KEY to the new key before restarting.`);
     } catch {console.error('Rotation failed; the database transaction was rolled back. Check both keys and the database, then retry.');process.exitCode=1;}
     finally {db?.close();}
   }
