@@ -67,3 +67,24 @@ test('administrators can remove only disabled models and associated evidence',as
     const recreated=await app.inject({method:'POST',url:'/api/admin/providers/provider/models',headers:ah,payload:{model:'fixture'}});assert.equal(recreated.statusCode,201);assert.notEqual(recreated.json().model.id,'model');
   }finally{await app.close();}
 });
+
+test('provider removal requires admin, disabled provider and no registered models',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const token=issueSession(db,admin.id),ah={cookie:`watcher_session=${token}`,'x-watcher-request':'1'},uh={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('cloud','Cloud','https://example.com','encrypted-fixture');
+    db.prepare("INSERT INTO provider_options VALUES('cloud','max_tokens')").run();db.prepare("INSERT INTO models VALUES('model','cloud','fixture',0)").run();
+    const url='/api/admin/providers/cloud',remove=headers=>app.inject({method:'DELETE',url,headers});
+    assert.equal((await remove({})).statusCode,401);assert.equal((await remove(uh)).statusCode,403);assert.equal((await remove({cookie:ah.cookie})).statusCode,403);
+    assert.equal((await remove(ah)).statusCode,409);
+    assert.equal((await app.inject({method:'PATCH',url,headers:ah,payload:{enabled:false}})).statusCode,200);
+    assert.equal((await remove(ah)).statusCode,409);assert.equal(db.prepare("SELECT credential_ciphertext FROM providers WHERE id='cloud'").get().credential_ciphertext,'encrypted-fixture');
+    assert.equal((await app.inject({method:'DELETE',url:'/api/admin/providers/cloud/models/model',headers:ah})).statusCode,204);
+    const removed=await remove(ah);assert.equal(removed.statusCode,204);assert.equal((await remove(ah)).statusCode,404);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM providers WHERE id='cloud'").get().n,0);assert.equal(db.prepare("SELECT count(*) AS n FROM provider_options WHERE provider_id='cloud'").get().n,0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='provider.delete:cloud'").get().n,1);
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,0)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');
+    assert.equal((await app.inject({method:'DELETE',url:'/api/admin/providers/local',headers:ah})).statusCode,204);assert.equal(db.prepare("SELECT count(*) AS n FROM local_providers WHERE provider_id='local'").get().n,0);
+  }finally{await app.close();}
+});

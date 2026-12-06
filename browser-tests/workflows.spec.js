@@ -231,6 +231,15 @@ test('administrator creates an account through the interface',async({page},testI
   page.once('dialog',dialog=>dialog.accept());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
   await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);
   await localCard.getByRole('button',{name:'Disable',exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());await localCard.getByRole('button',{name:`Remove provider ${name}`}).click();
+  await expect(page.getByRole('alert')).toContainText('Remove the provider’s models');
+  const fixtureModel=localCard.locator('.model-list > div').filter({has:page.getByText('fixture-local',{exact:true})});
+  await fixtureModel.getByRole('button',{name:'Disable model'}).click();
+  page.once('dialog',dialog=>dialog.accept());await fixtureModel.getByRole('button',{name:'Remove model fixture-local'}).click();
+  await expect(fixtureModel).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.dismiss());await localCard.getByRole('button',{name:`Remove provider ${name}`}).click();await expect(localCard).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await localCard.getByRole('button',{name:`Remove provider ${name}`}).click();
+  await expect(page.getByText('Provider removed.')).toBeVisible();await expect(localCard).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · manual tools available')).toBeVisible();
   await page.getByRole('heading',{name:'Connectors'}).locator('..').screenshot({path:testInfo.outputPath('connectors.png')});

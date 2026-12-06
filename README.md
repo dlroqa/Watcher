@@ -35,6 +35,8 @@ Administrators can optionally discover model IDs and register them explicitly; d
 
 Administrators can disable and then remove a registered model. Removal also deletes its capability declarations and recorded test evidence; registering it again creates a new model entry. Conversation history on user devices is not deleted.
 
+After disabling a provider and removing its registered models, an administrator can remove the provider and its saved credential from the current database. This does not revoke the credential with the remote provider or securely erase old database pages, SQLite sidecars, or backups; manage those copies and revoke the credential separately when appropriate.
+
 Administrators can also set the requested maximum output tokens from 1 to 8192 (default 2048) and choose the provider's output-limit field: `max_tokens` (default), `max_completion_tokens`, or none. Enforcement depends on the provider, and providers may reject unsupported fields. Choosing none sends no token cap and may increase provider costs. Watcher separately caps the streamed response size; that cap does not guarantee a provider-side billing limit.
 
 Provider names and endpoints can be edited in the administration panel. Changing an endpoint disables the provider; verify the destination before re-enabling because its existing API key will be sent there. Endpoint address checks are also performed when making outbound requests.

@@ -574,6 +574,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return {enabled:request.body.enabled};
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.delete('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const provider=db.prepare('SELECT enabled FROM providers WHERE id=?').get(request.params.id);
+      if(!provider){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      if(provider.enabled){db.exec('ROLLBACK');return reply.code(409).send({error:'Disable the provider before removing it'});}
+      if(db.prepare('SELECT 1 FROM models WHERE provider_id=? LIMIT 1').get(request.params.id)){db.exec('ROLLBACK');return reply.code(409).send({error:'Remove the provider’s models before removing it'});}
+      db.prepare('DELETE FROM providers WHERE id=?').run(request.params.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.delete:${request.params.id}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/models',async(request,reply)=>{
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
     return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) ORDER BY p.name,m.model_id').all(Number(!!localProvider)))};
