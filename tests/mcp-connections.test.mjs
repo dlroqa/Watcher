@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openDatabase} from '../server/database.mjs';
-import {createUser,issueSession} from '../server/auth.mjs';
+import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {decryptCredential} from '../server/secrets.mjs';
 import {rotateProviderKey} from '../server/rotate-key.mjs';
@@ -125,4 +125,35 @@ test('a revoked and restored MCP grant cannot authorize old discovery or tool wo
     }
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
   }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('admin MCP checks discard responses after cross-instance authorization or connection changes',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-admin-mcp-race-')),path=join(dir,'watcher.sqlite');
+  const db=openDatabase(path),other=openDatabase(path);
+  let release,started;
+  const factory=()=>({request:async message=>{
+    if(message.method==='initialize')return {jsonrpc:'2.0',id:message.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}};
+    started();await new Promise(resolve=>{release=resolve;});
+    return {jsonrpc:'2.0',id:message.id,result:{tools:[{name:'private_fixture',inputSchema:{type:'object'}}]}};
+  },notify:async()=>{}});
+  const app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'raceadmin','admin-password-long','admin');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('race','Fixture','https://example.com/mcp');
+    for(const change of ['role','credential','replacement','session']){
+      const token=issueSession(db,admin.id),headers={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
+      const ready=new Promise(resolve=>{started=resolve;});
+      const pending=app.inject({method:'POST',url:'/api/admin/mcp-connections/race/check',headers,payload:{}});
+      await ready;
+      if(change==='role')other.exec("UPDATE users SET role='user' WHERE id='"+admin.id+"'; UPDATE users SET role='admin' WHERE id='"+admin.id+"';");
+      if(change==='credential')other.exec("UPDATE mcp_connections SET credential_ciphertext='temporary' WHERE id='race'; UPDATE mcp_connections SET credential_ciphertext=NULL WHERE id='race';");
+      if(change==='replacement')other.exec("DELETE FROM mcp_connections WHERE id='race'; INSERT INTO mcp_connections(id,name,endpoint) VALUES('race','Fixture','https://example.com/mcp');");
+      if(change==='session')revokeSession(other,token);
+      release();
+      const response=await pending;
+      assert.equal(response.statusCode,403,change);assert.equal(response.body.includes('private_fixture'),false,change);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0,change);
+    }
+  }finally{await app.close();other.close();db.close();rmSync(dir,{recursive:true,force:true});}
 });

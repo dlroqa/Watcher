@@ -29,7 +29,7 @@ test('version 1 databases upgrade without losing accounts, sessions, providers o
     for(let i=0;i<2;i++){
       const db=openDatabase(path);
       try{
-        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);
         assert.equal(db.prepare('SELECT username FROM users WHERE id=?').get('user').username,'user');
         assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get('session').user_id,'user');
         assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get('user').requests,7);
@@ -64,7 +64,7 @@ test('a failed provider-evidence migration rolls back schema and data',()=>{
       assert.equal(raw.prepare("SELECT value FROM settings WHERE key='marker'").get().value,'preserved');
       raw.exec('DROP TRIGGER fail_migration');
     }finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -76,7 +76,7 @@ test('embedding authorization epoch migration rolls back and can be retried',()=
     assert.throws(()=>openDatabase(path),/epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,16);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='model_security_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -87,6 +87,18 @@ test('MCP grant epoch migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/MCP epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,17);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_grant_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='mcp-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_mcp_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);}finally{recovered.close();}
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('MCP connection epoch migration rolls back and can be retried',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-mcp-connection-migrate-')),path=join(dir,'watcher.sqlite');
+  try{
+    const db=openDatabase(path);db.exec("INSERT INTO settings VALUES('connection-epoch-marker','preserved'); DROP TABLE mcp_connection_epochs; DELETE FROM schema_migrations WHERE version>=19; CREATE TRIGGER fail_connection_epoch BEFORE INSERT ON schema_migrations WHEN NEW.version=19 BEGIN SELECT RAISE(ABORT,'connection epoch migration failure'); END;");db.close();
+    assert.throws(()=>openDatabase(path),/connection epoch migration failure/);
+    const raw=new DatabaseSync(path);
+    try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_connection_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='connection-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_connection_epoch');}finally{raw.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });

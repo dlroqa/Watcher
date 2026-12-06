@@ -275,8 +275,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/mcp-connections/:id/check',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid check request'});
-    const connection=db.prepare('SELECT id,endpoint,credential_ciphertext FROM mcp_connections WHERE id=?').get(request.params.id);
+    const token=cookies(request.headers.cookie)[sessionCookie];
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id WHERE c.id=?').get(request.params.id);
+    const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection not found'});
+    const getAdminEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM auth_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch;
+    const adminEpoch=getAdminEpoch();
+    const stillAuthorized=()=>{const user=sessionUser(db,token),current=getConnection();return user?.id===request.adminUser.id&&user.role==='admin'&&getAdminEpoch()===adminEpoch&&current?.epoch===connection.epoch;};
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
     const retry=consumeAuthAttempt(db,'mcp-admin-check',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many MCP checks; try again later'});
@@ -287,14 +292,16 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller);let client;
+    const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       client=createMcpClient(mcpTransportFactory(connection.endpoint,{credential}));
       await client.initialize(controller.signal);
+      if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or connection access changed'});
       const tools=await client.listTools(controller.signal);
-      if(!db.prepare('SELECT id FROM mcp_connections WHERE id=?').get(connection.id))return reply.code(409).send({error:'Connection was deleted during check'});
+      if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or connection access changed'});
       return {tools:tools.map(tool=>({name:tool.name}))};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
-    finally{clearTimeout(timer);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
+    finally{clearTimeout(timer);clearInterval(watch);detach();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
   app.get('/api/mcp-connections',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
