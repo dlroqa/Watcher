@@ -13,3 +13,5 @@
 .mcp-description{white-space:pre-wrap;overflow-wrap:anywhere}
 .recall-search{display:block;color:#b4beb3;font-size:13px;margin-top:20px}.recall-search input{display:block;width:min(100%,500px);margin-top:6px}
 .recall-item{padding:12px 0;border-bottom:1px solid #303830}.recall-item small{color:#9aa69a;text-transform:capitalize}
+
+.memory-selection{display:inline-flex;align-items:center;gap:6px;margin-right:8px}.quota .memory-selection input{display:inline-block;margin:0}
