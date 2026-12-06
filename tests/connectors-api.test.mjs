@@ -29,22 +29,23 @@ test('trusted connector grants are administrator managed and enforced at executi
   try {
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
     const adminHeaders={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
-    const userHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    const userToken=issueSession(db,user.id),otherToken=issueSession(db,other.id);
+    const userHeaders={cookie:`watcher_session=${userToken}`,'x-watcher-request':'1'};
     const url=`/api/admin/connectors/fixture/grants/${user.id}`;
-    await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{},new AbortController().signal),/denied/);
+    await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
     assert.equal((await app.inject({method:'PUT',url,headers:userHeaders,payload:{granted:true}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/connectors/disabled/grants/${user.id}`,headers:adminHeaders,payload:{granted:true}})).statusCode,409);
     assert.equal((await app.inject({method:'PUT',url,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors/fixture/grants',headers:adminHeaders})).json().grants[0].id,user.id);
-    assert.equal((await executeAuthorizedConnector(db,registry,user.id,'fixture',{value:1},new AbortController().signal)).actor,user.id);
-    await assert.rejects(executeAuthorizedConnector(db,registry,other.id,'fixture',{},new AbortController().signal),/denied/);
+    assert.equal((await executeAuthorizedConnector(db,registry,userToken,'fixture',{value:1},new AbortController().signal)).actor,user.id);
+    await assert.rejects(executeAuthorizedConnector(db,registry,otherToken,'fixture',{},new AbortController().signal),/denied/);
     assert.equal((await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:true}})).statusCode,200);
-    await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{},new AbortController().signal),/denied/);
+    await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
     assert.equal(db.prepare('SELECT count(*) AS count FROM connector_grants WHERE user_id=?').get(user.id).count,0);
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:false}});
-    await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{},new AbortController().signal),/denied/);
+    await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
     await app.inject({method:'PUT',url,headers:adminHeaders,payload:{granted:true}});
     await app.inject({method:'PUT',url,headers:adminHeaders,payload:{granted:false}});
-    await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{},new AbortController().signal),/denied/);
+    await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
   } finally {await app.close();}
 });

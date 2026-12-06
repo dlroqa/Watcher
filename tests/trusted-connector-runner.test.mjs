@@ -4,10 +4,11 @@ import {fileURLToPath} from 'node:url';
 import {mkdtempSync,existsSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {TrustedConnectorRunner} from '../server/trusted-connector-runner.mjs';
 import {ConnectorRegistry} from '../packages/core/registry.mjs';
 import {openDatabase} from '../server/database.mjs';
-import {createUser,issueSession} from '../server/auth.mjs';
+import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {executeAuthorizedConnector} from '../server/connectors.mjs';
 
@@ -46,11 +47,12 @@ test('server authorization is checked before an allowlisted worker runs',async()
   registry.register({id:'fixture',version:1,environment:'server'},{execute:(input,context)=>r.execute('fixture',input,{signal:context.signal})});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    const userToken=issueSession(db,user.id),otherToken=issueSession(db,other.id);
     db.prepare('INSERT INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
-    assert.deepEqual(await executeAuthorizedConnector(db,registry,user.id,'fixture',{value:'allowed'}),{value:'allowed'});
-    await assert.rejects(executeAuthorizedConnector(db,registry,other.id,'fixture',{value:'denied'}),/denied/);
+    assert.deepEqual(await executeAuthorizedConnector(db,registry,userToken,'fixture',{value:'allowed'}),{value:'allowed'});
+    await assert.rejects(executeAuthorizedConnector(db,registry,otherToken,'fixture',{value:'denied'}),/denied/);
     db.prepare('UPDATE users SET suspended=1 WHERE id=?').run(user.id);
-    await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{}),/denied/);
+    await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{}),/denied/);
   }finally{db.close();}
 });
 
@@ -84,13 +86,44 @@ test('revocation cancels an active trusted worker and releases its slot', {timeo
   const app=buildApp(db,{connectorRegistry:registry});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
     assert.equal((await app.inject({method:'PUT',url,headers,payload:{granted:true}})).statusCode,200);
-    const pending=executeAuthorizedConnector(db,registry,user.id,'fixture',{mode:'hang'});await started;
+    const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{mode:'hang'});await started;
     assert.equal((await app.inject({method:'PUT',url,headers,payload:{granted:false}})).statusCode,200);
     await assert.rejects(pending,/cancelled|denied/);await settled;
     assert.deepEqual(await r.execute('fixture',{value:'slot released'}),{value:'slot released'});
   }finally{await app.close();}
+});
+
+test('session logout cancels an active trusted worker', {timeout:10000}, async()=>{
+  const db=openDatabase(':memory:'),r=runner({maxConcurrent:1,timeoutMs:5000}),registry=new ConnectorRegistry();let onStarted,onSettled;
+  const started=new Promise(resolve=>{onStarted=resolve;}),settled=new Promise(resolve=>{onSettled=resolve;});
+  registry.register({id:'fixture',version:1,environment:'server'},{execute:(input,context)=>{const task=r.execute('fixture',input,{signal:context.signal});task.then(onSettled,onSettled);onStarted();return task;}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const token=issueSession(db,user.id);
+    db.prepare('INSERT INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const pending=executeAuthorizedConnector(db,registry,token,'fixture',{mode:'hang'});await started;
+    revokeSession(db,token);
+    await assert.rejects(pending,/cancelled|denied/);await settled;
+    assert.deepEqual(await r.execute('fixture',{value:'slot released'}),{value:'slot released'});
+    await assert.rejects(executeAuthorizedConnector(db,registry,token,'fixture',{}),/denied/);
+  }finally{db.close();}
+});
+
+test('session expiry suppresses a result even before the polling interval',async()=>{
+  const db=openDatabase(':memory:'),registry=new ConnectorRegistry();let onStarted,release;
+  const started=new Promise(resolve=>{onStarted=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  registry.register({id:'fixture',version:1,environment:'server'},{execute:async(_input,context)=>{assert.equal('sessionToken' in context,false);onStarted();await gate;return 'stale';}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const token=issueSession(db,user.id);
+    db.prepare('INSERT INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const pending=executeAuthorizedConnector(db,registry,token,'fixture',{});await started;
+    db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now()-1,createHash('sha256').update(token).digest('hex'));
+    release();await assert.rejects(pending,/denied/);
+  }finally{release();db.close();}
 });
 
 test('revocation followed by regrant cannot release a stale result',async()=>{
@@ -100,9 +133,10 @@ test('revocation followed by regrant cannot release a stale result',async()=>{
   const app=buildApp(db,{connectorRegistry:registry});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
     await app.inject({method:'PUT',url,headers,payload:{granted:true}});
-    const pending=executeAuthorizedConnector(db,registry,user.id,'fixture',{});await started;
+    const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{});await started;
     await app.inject({method:'PUT',url,headers,payload:{granted:false}});await app.inject({method:'PUT',url,headers,payload:{granted:true}});release();
     await assert.rejects(pending,/denied|cancelled/);
   }finally{release();await app.close();}
@@ -115,9 +149,10 @@ test('suspension and restoration invalidate a previously running connector',asyn
   const app=buildApp(db,{connectorRegistry:registry});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
     await app.inject({method:'PUT',url,headers,payload:{granted:true}});
-    const pending=executeAuthorizedConnector(db,registry,user.id,'fixture',{});await started;
+    const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{});await started;
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers,payload:{suspended:true}});
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers,payload:{suspended:false}});
     await app.inject({method:'PUT',url,headers,payload:{granted:true}});release();
