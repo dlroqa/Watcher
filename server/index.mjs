@@ -553,6 +553,17 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       return {enabled:request.body.enabled};
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.delete('/api/admin/providers/:id/models/:modelId',{preHandler:admin},async(request,reply)=>{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const model=db.prepare('SELECT enabled FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id);
+      if(!model){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      if(model.enabled){db.exec('ROLLBACK');return reply.code(409).send({error:'Disable the model before removing it'});}
+      db.prepare('DELETE FROM models WHERE id=? AND provider_id=?').run(request.params.modelId,request.params.id);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.delete:${request.params.modelId}`,Date.now());
+      db.exec('COMMIT');return reply.code(204).send();
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.patch('/api/admin/providers/:id',{preHandler:admin},async(request,reply)=>{
     if(typeof request.body?.enabled!=='boolean'||Object.keys(request.body).length!==1) return reply.code(400).send({error:'Invalid update'});
     db.exec('BEGIN IMMEDIATE');

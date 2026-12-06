@@ -46,3 +46,24 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     assert.doesNotMatch(response.body,/fixture\.sock|secret\.example|ciphertext/);
   }finally{await app.close();}
 });
+
+test('administrators can remove only disabled models and associated evidence',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const token=issueSession(db,admin.id),ah={cookie:`watcher_session=${token}`,'x-watcher-request':'1'},uh={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Provider','https://example.com','cipher');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    db.prepare("INSERT INTO model_capabilities VALUES('model','embeddings')").run();db.prepare("INSERT INTO model_checks VALUES('model','hash',1)").run();
+    const url='/api/admin/providers/provider/models/model',remove=headers=>app.inject({method:'DELETE',url,headers});
+    assert.equal((await remove({})).statusCode,401);assert.equal((await remove(uh)).statusCode,403);assert.equal((await remove({cookie:ah.cookie})).statusCode,403);
+    assert.equal((await remove(ah)).statusCode,409);
+    assert.equal((await app.inject({method:'DELETE',url:'/api/admin/providers/other/models/model',headers:ah})).statusCode,404);
+    await app.inject({method:'PATCH',url,headers:ah,payload:{enabled:false}});
+    assert.equal((await remove(ah)).statusCode,204);assert.equal((await remove(ah)).statusCode,404);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM model_capabilities WHERE model_id='model'").get().n,0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM model_checks WHERE model_id='model'").get().n,0);
+    assert.ok(db.prepare("SELECT epoch FROM model_security_epochs WHERE model_id='model'").get().epoch>0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='model.delete:model'").get().n,1);
+    const recreated=await app.inject({method:'POST',url:'/api/admin/providers/provider/models',headers:ah,payload:{model:'fixture'}});assert.equal(recreated.statusCode,201);assert.notEqual(recreated.json().model.id,'model');
+  }finally{await app.close();}
+});

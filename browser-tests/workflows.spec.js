@@ -222,6 +222,14 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(localCard.getByText('discovered-local',{exact:true})).toBeVisible();
   await localCard.getByRole('button',{name:'Add discovered model'}).click();
   await expect(page.getByText('Model added.')).toBeVisible();
+  const discovered=localCard.locator('.model-list > div').filter({has:page.getByText('discovered-local',{exact:true})});
+  await expect(discovered.getByRole('button',{name:'Remove model discovered-local'})).toBeDisabled();
+  await discovered.getByRole('button',{name:'Disable model'}).click();
+  await expect(discovered.getByRole('button',{name:'Remove model discovered-local'})).toBeEnabled();
+  page.once('dialog',dialog=>dialog.dismiss());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
+  await expect(discovered.getByText('discovered-local',{exact:true})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
+  await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);
   await localCard.getByRole('button',{name:'Disable',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Connectors'})).toBeVisible();
   await expect(page.getByText('server · manual tools available')).toBeVisible();
