@@ -32,6 +32,10 @@ export class TrustedConnectorRunner{
       signal?.addEventListener('abort',cancel,{once:true});
       if(signal?.aborted)cancel();
       child.on('error',()=>{if(!failure)failure='Trusted worker could not start';});
+      // The leader may exit successfully while descendants keep running or
+      // hold its output pipe open. Clean up its group on every exit, not just
+      // on timeout or cancellation. Escaped process groups remain outside our control.
+      child.once('exit',()=>{try{if(child.pid)process.kill(-child.pid,'SIGKILL');}catch{}});
       child.stdin.on('error',()=>{});
       child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>this.#limits.maxOutputBytes){stop('Worker output limit exceeded');return;}chunks.push(chunk);});
       child.once('close',code=>{

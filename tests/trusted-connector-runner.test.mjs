@@ -67,6 +67,16 @@ test('timeout terminates descendants that remain in the worker process group',as
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('normal worker exit terminates remaining descendants in its process group',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-worker-exit-')),marker=join(dir,'marker');
+  try{
+    const result=await runner({timeoutMs:4000}).execute('fixture',{mode:'exit-with-descendant',marker});
+    assert.ok(Number.isInteger(result.pid));
+    await new Promise(resolve=>setTimeout(resolve,2200));
+    assert.equal(existsSync(marker),false,'descendant survived the worker exit');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('revocation cancels an active trusted worker and releases its slot', {timeout:10000}, async()=>{
   const db=openDatabase(':memory:'),r=runner({maxConcurrent:1,timeoutMs:5000}),registry=new ConnectorRegistry();let onStarted,onSettled;
   const started=new Promise(resolve=>{onStarted=resolve;}),settled=new Promise(resolve=>{onSettled=resolve;});
