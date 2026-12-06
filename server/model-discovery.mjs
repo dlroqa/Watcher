@@ -1,9 +1,11 @@
+import {ProviderError} from './provider-errors.mjs';
+
 // Model lists are untrusted metadata. They never register or enable a model.
 export function parseModelList(text){
-  const result=JSON.parse(text);
-  if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new Error('Invalid model list');
+  let result;try{result=JSON.parse(text);}catch{throw new ProviderError('invalid_response');}
+  if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new ProviderError('invalid_response');
   const names=new Set();
-  for(const item of result.data){if(!item||typeof item.id!=='string'||!item.id.trim()||item.id.length>200||item.id!==item.id.trim())throw new Error('Invalid model list');names.add(item.id);if(names.size>100)throw new Error('Model limit exceeded');}
+  for(const item of result.data){if(!item||typeof item.id!=='string'||!item.id.trim()||item.id.length>200||item.id!==item.id.trim())throw new ProviderError('invalid_response');names.add(item.id);if(names.size>100)throw new ProviderError('invalid_response');}
   return [...names];
 }
 

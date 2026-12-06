@@ -26,15 +26,15 @@ export function createOpenAIProvider(transport,{discover}={}){
     async discover({endpoint,credential,signal}){
       const target=modelDiscoveryEndpoint(endpoint);
       if(!target||typeof discover!=='function')throw new ProviderError('unsupported');
-      try{return await discover(target,{credential,signal});}catch{throw providerFailure(signal);}
+      try{return await discover(target,{credential,signal});}catch(error){throw providerFailure(signal,error);}
     },
     async stream({endpoint,credential,model,messages,outputLimitParameter,maxOutputTokens,signal}){
       if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
       const body={model,messages,stream:true};
       if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
-      try{return await transport(endpoint,{credential,signal,body});}catch{throw providerFailure(signal);}
+      try{return await transport(endpoint,{credential,signal,body});}catch(error){throw providerFailure(signal,error);}
     },
-    async check(request){const stream=await this.stream(request);try{await checkSyntheticStream(stream,request.signal);}catch{throw providerFailure(request.signal);}}
+    async check(request){const stream=await this.stream(request);try{await checkSyntheticStream(stream,request.signal);}catch(error){throw providerFailure(request.signal,error);}}
   });
 }
 
@@ -43,7 +43,7 @@ export function createLocalProvider(transport){
   const formatted=createOpenAIProvider((_endpoint,{body,signal})=>transport({body,signal}));
   return Object.freeze({
     type:'local-socket',capabilities:formatted.capabilities,validateConfiguration:validateLocalDetails,
-    async discover({signal}){try{return await transport.discover({signal});}catch{throw providerFailure(signal);}},
+    async discover({signal}){try{return await transport.discover({signal});}catch(error){throw providerFailure(signal,error);}},
     async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});},
     async check({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.check({model,messages,outputLimitParameter,maxOutputTokens,signal});}
   });

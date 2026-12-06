@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
-import {modelDiscoveryEndpoint} from '../server/model-discovery.mjs';
+import {modelDiscoveryEndpoint,parseModelList} from '../server/model-discovery.mjs';
 
 test('cloud discovery is administrator initiated and scoped to the configured origin',async()=>{
   const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
@@ -38,4 +38,17 @@ test('cloud discovery discards results when provider access changes',async()=>{
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:false}});release();
     assert.equal((await pending).statusCode,403);assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   }finally{release();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+
+test('malformed provider model lists return a sanitized error code',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>parseModelList('{"private-key":')});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'Cloud',endpoint:'https://example.com/v1/chat/completions',credential:'private-key'}});const id=created.json().provider.id;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    const response=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers});
+    assert.equal(response.statusCode,502);assert.equal(response.json().code,'provider_invalid_response');assert.doesNotMatch(response.body,/private-key/);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
 import {createOpenAIProvider,createLocalProvider} from '../server/openai-provider.mjs';
+import {parseModelList} from '../server/model-discovery.mjs';
 
 test('OpenAI-compatible adapter formats requests without altering transport inputs',async()=>{
   const requests=[],signal=new AbortController().signal,stream={};
@@ -52,4 +53,11 @@ test('both provider adapters support a bounded streaming check',async()=>{
   for(const adapter of [createOpenAIProvider(async()=>makeStream()),createLocalProvider(transport)]){
     assert.equal(adapter.capabilities.healthCheck,'declared');await adapter.check(request);
   }
+});
+
+
+test('malformed model lists produce sanitized adapter errors',async()=>{
+ const adapter=createOpenAIProvider(async()=>{}, {discover:async()=>parseModelList('{"private-key":')});
+ await assert.rejects(adapter.discover({endpoint:'https://example.com/v1/chat/completions',signal:new AbortController().signal}),error=>error.code==='invalid_response'&&!error.message.includes('private-key'));
+ for(const body of ['{}','{"data":[{"id":""}]}','{"data":false}'])assert.throws(()=>parseModelList(body),error=>error.code==='invalid_response');
 });

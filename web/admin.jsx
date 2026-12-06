@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import './admin.css';
 const headers={'content-type':'application/json','x-watcher-request':'1'};
-async function call(path,method='GET',body){const response=await fetch(path,{method,headers:body===undefined?{'x-watcher-request':'1'}:headers,...(body!==undefined?{body:JSON.stringify(body)}:{})});if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||'Request failed');}return response.status===204?null:response.json();}
+async function call(path,method='GET',body){const response=await fetch(path,{method,headers:body===undefined?{'x-watcher-request':'1'}:headers,...(body!==undefined?{body:JSON.stringify(body)}:{})});if(!response.ok){const data=await response.json().catch(()=>({}));const message=data.code==='provider_invalid_response'?'The provider returned an invalid model list. Check its compatibility or add the model manually.':data.error||'Request failed';throw new Error(message);}return response.status===204?null:response.json();}
 function Operations(){
   const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   async function refresh(){setBusy(true);setError('');try{setData(await call('/api/admin/operations'));}catch(e){setData(null);setError(e.message);}finally{setBusy(false);}}

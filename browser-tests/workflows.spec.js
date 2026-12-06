@@ -243,6 +243,10 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Declared capabilities saved.')).toBeVisible();
   await expect(localCard.getByText('Verified capabilities: none.')).toBeVisible();
   await localCard.getByRole('button',{name:'Enable',exact:true}).click();
+  const malformedModels=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({code:'provider_invalid_response',error:'private upstream details'})});
+  await page.route('**/api/admin/providers/*/discover',malformedModels);await localCard.getByRole('button',{name:'Discover models'}).click();
+  await expect(localCard.getByRole('alert')).toContainText('invalid model list');await expect(localCard.getByRole('alert')).not.toContainText('private upstream details');
+  await page.unroute('**/api/admin/providers/*/discover',malformedModels);
   await localCard.getByRole('button',{name:'Discover models'}).click();
   await expect(localCard.getByText('discovered-local',{exact:true})).toBeVisible();
   await localCard.getByRole('button',{name:'Add discovered model'}).click();
