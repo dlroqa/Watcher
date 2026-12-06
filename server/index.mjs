@@ -568,6 +568,12 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const resetsAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString();
     return {used,limit,resetsAt};
   });
+  app.get('/api/memory/embedding-models',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie]))return reply.code(401).send({error:'Authentication required'});
+    if(!enableLocalEmbeddings||!localTransport)return {models:[]};
+    return {models:db.prepare("SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id").all()};
+  });
   app.post('/api/memory/embeddings',async(request,reply)=>{
     reply.header('cache-control','no-store');
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);

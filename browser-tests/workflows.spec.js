@@ -20,6 +20,17 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Search saved memories').fill('missing');
   await expect(page.getByText('No matching memories.')).toBeVisible();
   await page.getByLabel('Search saved memories').clear();
+  let embeddingRequests=0;page.on('request',request=>{if(request.url().endsWith('/api/memory/embeddings'))embeddingRequests++;});
+  await page.getByRole('button',{name:'Load local embedding models'}).click();
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Build temporary index'}).click();
+  expect(embeddingRequests).toBe(0);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();
+  await expect(page.getByText('Temporary semantic index ready.')).toBeVisible();expect(embeddingRequests).toBe(2);
+  await page.getByLabel('Search saved memories').fill('meaning');
+  await expect(page.getByText('No matching memories.')).toBeVisible();
+  await page.getByRole('button',{name:'Search with semantic index'}).click();
+  await expect(page.getByText('A private saved fact')).toBeVisible();expect(embeddingRequests).toBe(3);
+  await page.getByLabel('Search saved memories').clear();
   const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download encrypted backup'}).click();
   const download=await downloadPromise,stream=await download.createReadStream();let backup='';for await(const chunk of stream)backup+=chunk;
   expect(backup).not.toContain('A private saved fact');

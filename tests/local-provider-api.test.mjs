@@ -50,7 +50,9 @@ test('embedding API requires explicit opt-in, a declared local model, quota and 
     assert.equal((await call({})).statusCode,401);assert.equal((await call({cookie:headers.cookie})).statusCode,403);
     assert.equal((await call(headers,{...payload,confirm:false})).statusCode,400);
     assert.equal((await call()).statusCode,404);
+    assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[]);
     db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('model');
+    assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[{id:'model',model_id:'fixture',provider:'Local'}]);
     const response=await call();assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{embedding:[0.2,0.8]});assert.equal(response.headers['cache-control'],'no-store');
     assert.equal(seen.url,'/v1/embeddings');assert.equal(seen.authorization,undefined);assert.deepEqual(seen.body,{model:'fixture',input:'synthetic note'});
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
@@ -70,6 +72,7 @@ test('local provider registration requires operator configuration',async()=>{
     assert.deepEqual((await app.inject({method:'GET',url:'/api/models',headers})).json().models,[]);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages:[{role:'user',content:'hello'}]}})).statusCode,503);
     assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model:'model',text:'test',confirm:true}})).statusCode,503);
+    assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[]);
   }
   finally{await app.close();}
 });
