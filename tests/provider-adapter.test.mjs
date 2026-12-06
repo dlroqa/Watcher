@@ -15,5 +15,5 @@ test('OpenAI-compatible adapter formats requests without altering transport inpu
   assert.ok(requests.every(r=>r.endpoint===base.endpoint&&r.credential==='fixture'&&r.signal===signal));
   await assert.rejects(adapter.stream({...base,outputLimitParameter:'invalid'}),/Invalid output/);
   assert.equal(requests.length,3);
-  assert.equal(adapter.capabilities.modelDiscovery,'unsupported');
+  assert.equal(adapter.capabilities.modelDiscovery,'declared');
 });

@@ -1,6 +1,7 @@
 import {request as httpRequest} from 'node:http';
 import {lstatSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
+import {parseModelList} from './model-discovery.mjs';
 
 // The deployment operator supplies this path, never an API requester. Its
 // private directory is the security boundary against replacing the socket.
@@ -48,11 +49,7 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
       if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Local discovery unavailable');}
       let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
       for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Local discovery response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
-      const result=JSON.parse(text+decoder.decode());
-      if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new Error('Invalid model list');
-      const names=new Set();
-      for(const item of result.data){if(!item||typeof item.id!=='string'||!item.id.trim()||item.id.length>200||item.id!==item.id.trim())throw new Error('Invalid model list');names.add(item.id);if(names.size>100)throw new Error('Model limit exceeded');}
-      return [...names];
+      return parseModelList(text+decoder.decode());
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   };
   return localStream;

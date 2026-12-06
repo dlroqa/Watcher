@@ -1,6 +1,7 @@
 import {lookup} from 'node:dns/promises';
 import {isIP,BlockList} from 'node:net';
 import {request as httpsRequest} from 'node:https';
+import {parseModelList} from './model-discovery.mjs';
 
 // An intentionally conservative IPv4-only policy; IPv6-only providers are not yet supported.
 const blocked=new BlockList();
@@ -13,6 +14,30 @@ export async function resolveProvider(endpoint,resolver=lookup) {
   const ipv4=addresses.filter(item=>item.family===4);
   if(!ipv4.length||ipv4.some(item=>!isPublicIPv4(item.address))) throw new Error('Provider resolves to a forbidden address');
   return {url,address:ipv4[0].address};
+}
+
+// Same DNS pinning and TLS rules as chat; no redirect or response-body logging.
+export async function openProviderModels(endpoint,{credential,signal,totalTimeoutMs=15000}={},dependencies={}){
+  const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Discovery cancelled'));
+  const timer=setTimeout(()=>controller.abort(new Error('Discovery deadline exceeded')),totalTimeoutMs);
+  if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+  try{
+    const {url,address}=await new Promise((resolve,reject)=>{
+      const abort=()=>{controller.signal.removeEventListener('abort',abort);reject(controller.signal.reason);};
+      if(controller.signal.aborted){abort();return;}
+      controller.signal.addEventListener('abort',abort,{once:true});
+      Promise.resolve().then(()=>(dependencies.resolveEndpoint||resolveProvider)(endpoint)).then(value=>{controller.signal.removeEventListener('abort',abort);resolve(value);},error=>{controller.signal.removeEventListener('abort',abort);reject(error);});
+    });
+    if(controller.signal.aborted)throw controller.signal.reason;
+    const response=await new Promise((resolve,reject)=>{
+      const req=httpsRequest(url,{method:'GET',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',authorization:`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+      req.setTimeout(10000,()=>req.destroy(new Error('Discovery timed out')));req.on('error',reject);req.end();
+    });
+    if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Discovery unavailable');}
+    let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
+    for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Discovery response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
+    return parseModelList(text+decoder.decode());
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
 
 // Pin DNS resolution to the validated address. TLS still verifies the original hostname.

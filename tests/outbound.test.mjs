@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isPublicIPv4,resolveProvider,openProviderStream} from '../server/outbound.mjs';
+import {isPublicIPv4,resolveProvider,openProviderStream,openProviderModels} from '../server/outbound.mjs';
 import {createServer} from 'node:https';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
@@ -54,4 +54,25 @@ test('resolution rejects literals, mixed public/private answers and IPv6-only an
   await assert.rejects(resolveProvider('https://example.com/',resolver([{address:'8.8.8.8',family:4},{address:'127.0.0.1',family:4}])));
   await assert.rejects(resolveProvider('https://example.com/',resolver([{address:'2001:4860:4860::8888',family:6}])));
   assert.equal((await resolveProvider('https://example.com/v1',resolver([{address:'8.8.8.8',family:4}]))).address,'8.8.8.8');
+});
+test('model discovery pins TLS, limits responses and never follows redirects',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-models-tls-'));let server,seen,redirects=0;
+  try{
+    const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
+    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=provider.test','-addext','subjectAltName=DNS:provider.test'],{stdio:'ignore'});
+    const ca=readFileSync(cert);
+    server=createServer({key:readFileSync(key),cert:ca},(req,res)=>{
+      if(req.url==='/redirect'){res.writeHead(302,{location:'/target'});res.end();return;}
+      if(req.url==='/target'){redirects++;res.end();return;}
+      if(req.url==='/large'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[],padding:'x'.repeat(262145)}));return;}
+      seen={method:req.method,authorization:req.headers.authorization,servername:req.socket.servername};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}]}));
+    });
+    server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port,deps={ca,resolveEndpoint:async endpoint=>({url:new URL(endpoint),address:'127.0.0.1'})};
+    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key'},deps),['fixture']);
+    assert.deepEqual(seen,{method:'GET',authorization:'Bearer fixture-key',servername:'provider.test'});
+    await assert.rejects(openProviderModels(`https://provider.test:${port}/redirect`,{credential:'fixture-key'},deps));assert.equal(redirects,0);
+    await assert.rejects(openProviderModels(`https://provider.test:${port}/large`,{credential:'fixture-key'},deps),/limit/);
+    await assert.rejects(openProviderModels(`https://other.test:${port}/v1/models`,{credential:'fixture-key'},deps),/certificate|hostname|altname/i);
+    await assert.rejects(openProviderModels('https://127.0.0.1/v1/models',{credential:'fixture-key'}));
+  }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}rmSync(dir,{recursive:true,force:true});}
 });
