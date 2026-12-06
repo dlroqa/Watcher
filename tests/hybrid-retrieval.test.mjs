@@ -42,3 +42,12 @@ test('keyword retrieval matches canonical Unicode forms and keeps marks within w
   assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'cafe'}).map(item=>item.id),['plain']);
   assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'\u0301'}),[]);
 });
+
+
+test('optional semantic threshold filters cosine matches without suppressing keyword matches',()=>{
+  const docs=[{id:'strong',scope:'a',text:'unrelated',embeddingModel:'m',embedding:[1,0]},{id:'weak',scope:'a',text:'unrelated',embeddingModel:'m',embedding:[0.5,0.8660254]},{id:'word',scope:'a',text:'garden',embeddingModel:'m',embedding:[0.5,0.8660254]}];
+  const base={documents:docs,scope:'a',query:'garden',embedding:[1,0],embeddingModel:'m'};
+  assert.deepEqual(hybridRetrieve({...base,minSemanticScore:0.8}).map(item=>item.id).sort(),['strong','word']);
+  assert.ok(hybridRetrieve(base).some(item=>item.id==='weak'));
+  for(const minSemanticScore of [-0.1,1.1,NaN,'0.5'])assert.throws(()=>hybridRetrieve({...base,minSemanticScore}),/threshold/);
+});

@@ -10,8 +10,9 @@ function vector(value,dimension){
 function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
-export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,signal}={}){
+export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,minSemanticScore=0,signal}={}){
   if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid retrieval request');
+  if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');
   if(signal?.aborted)throw new Error('Retrieval cancelled');
   const terms=tokens(query),hasEmbedding=embedding!==undefined;
@@ -32,7 +33,7 @@ export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,l
       if(!norm)throw new Error('Invalid document embedding');
       let dot=0;for(let i=0;i<embedding.length;i++)dot+=embedding[i]*doc.embedding[i];
       const score=dot/(queryNorm*norm);
-      if(score>0)semantic.push({id:doc.id,score});
+      if(score>0&&score>=minSemanticScore)semantic.push({id:doc.id,score});
     }
   }
   const order=(a,b)=>b.score-a.score||(a.id<b.id?-1:a.id>b.id?1:0);
