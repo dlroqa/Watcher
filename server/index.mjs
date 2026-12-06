@@ -45,7 +45,7 @@ function watchMcpAccess(db,token,userId,connection,getConnection,controller){
   const timer=setInterval(()=>{
     try{
       const user=sessionUser(db,token),current=getConnection();
-      if(user?.id===userId&&current&&current.endpoint===connection.endpoint&&current.credential_ciphertext===connection.credential_ciphertext)return;
+      if(user?.id===userId&&current&&current.endpoint===connection.endpoint&&current.credential_ciphertext===connection.credential_ciphertext&&current.epoch===connection.epoch)return;
     }catch{}
     controller.abort();
   },1000);
@@ -306,7 +306,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!user)return reply.code(401).send({error:'Authentication required'});
     if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid request'});
-    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
@@ -324,7 +324,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       await client.initialize(controller.signal);
       const tools=await client.listTools(controller.signal);
       const current=getConnection();
-      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext||current.epoch!==connection.epoch)return reply.code(404).send({error:'Connection unavailable'});
       return {tools:tools.map(mcpReview)};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
@@ -335,7 +335,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments','reviewHash'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||typeof body.reviewHash!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewHash)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
-    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+    const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP requests in progress'});
@@ -364,10 +364,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(validation==='invalid')return reply.code(422).send({error:'Arguments do not match the tool input schema'});
       if(validation!=='valid')return reply.code(422).send({error:'Tool input schema cannot be safely validated'});
       const current=getConnection();
-      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext)return reply.code(404).send({error:'Connection unavailable'});
+      if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext||current.epoch!==connection.epoch)return reply.code(404).send({error:'Connection unavailable'});
       const result=await client.callTool(body.name,body.arguments,controller.signal);
       const after=getConnection();
-      if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
+      if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext||after.epoch!==connection.epoch)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
       return {result};
     }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
     finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}

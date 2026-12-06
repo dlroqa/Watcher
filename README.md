@@ -88,7 +88,7 @@ Administrators can replace or remove a saved MCP bearer token without deleting t
 
 For servers that issue MCP session IDs, Watcher attempts to terminate each session after a check, discovery, or call. Cleanup is time-limited and best effort; a server may refuse or fail to receive it.
 
-Users can stop an in-progress MCP request. Watcher also stops waiting when it detects that the session or connection access was revoked or the saved credential changed. A remote tool may already have completed or continued; check the remote outcome before retrying a stopped call.
+Users can stop an in-progress MCP request. Watcher also stops waiting when it detects that the session or connection access was revoked or the saved credential changed. A database-backed grant epoch also invalidates in-flight discovery and calls when access is revoked and quickly restored. A remote tool may already have completed or continued; check the remote outcome before retrying a stopped call.
 
 MCP discovery is limited to ten attempts per account per minute, separately from administrator connection checks. These limits are shared through the database and include failed attempts.
 

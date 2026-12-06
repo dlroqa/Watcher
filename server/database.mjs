@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=17;
+export const CURRENT_SCHEMA_VERSION=18;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -72,6 +72,17 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS connector_grant_epochs(connector_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(connector_id,user_id));
   CREATE TABLE IF NOT EXISTS mcp_connections(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT);
   CREATE TABLE IF NOT EXISTS mcp_grants(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connection_id,user_id));
+  CREATE TABLE IF NOT EXISTS mcp_grant_epochs(connection_id TEXT NOT NULL,user_id TEXT NOT NULL,epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(connection_id,user_id));
+  CREATE TRIGGER IF NOT EXISTS mcp_grant_epoch_insert AFTER INSERT ON mcp_grants BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_grant_epoch_delete AFTER DELETE ON mcp_grants BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_grant_epoch_update AFTER UPDATE ON mcp_grants BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS mcp_leases(id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
@@ -91,6 +102,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(15);
   INSERT OR IGNORE INTO schema_migrations VALUES(16);
   INSERT OR IGNORE INTO schema_migrations VALUES(17);
+  INSERT OR IGNORE INTO schema_migrations VALUES(18);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

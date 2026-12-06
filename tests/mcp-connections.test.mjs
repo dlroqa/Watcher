@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
@@ -101,4 +104,25 @@ test('MCP discovery is rate limited per authorized account, separately from admi
     for(let i=0;i<10;i++)assert.equal((await app.inject({method:'POST',url:check,headers:adminHeaders,payload:{}})).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:check,headers:adminHeaders,payload:{}})).statusCode,429);
   }finally{await app.close();}
+});
+
+test('a revoked and restored MCP grant cannot authorize old discovery or tool work',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-mcp-epoch-')),path=join(dir,'db.sqlite');let target,onStarted,release,gate,calls=0;
+  const tool={name:'fixture',description:'',inputSchema:{type:'object'}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;if(message.method===target){onStarted();await gate;}return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'stale-result'}]}};},notify:async()=>{}});
+  const db=openDatabase(path),other=openDatabase(path),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('connection','Fixture','https://example.com/mcp');
+    db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},reviewHash=createHash('sha256').update(JSON.stringify(tool)).digest('hex');
+    for(const mode of ['discovery','before-call','during-call']){
+      target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});
+      const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
+      await started;other.exec('BEGIN IMMEDIATE');other.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('connection',user.id);other.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());other.exec('COMMIT');release();
+      const response=await pending;assert.notEqual(response.statusCode,200);assert.doesNotMatch(response.body,/stale-result/);
+      assert.equal(calls,mode==='during-call'?1:0);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
+  }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
 });
