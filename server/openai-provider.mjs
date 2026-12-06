@@ -1,6 +1,7 @@
 import {isIP} from 'node:net';
 import {modelDiscoveryEndpoint} from './model-discovery.mjs';
 import {ProviderError,providerFailure} from './provider-errors.mjs';
+import {checkSyntheticStream} from './provider-check.mjs';
 
 export function validateProviderDetails(name,endpoint){
   if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
@@ -19,7 +20,7 @@ export function createOpenAIProvider(transport,{discover}={}){
   if(typeof transport!=='function')throw new TypeError('Provider transport required');
   return Object.freeze({
     type:'openai-compatible',
-    capabilities:Object.freeze({streaming:'declared',modelDiscovery:'declared',healthCheck:'unsupported'}),
+    capabilities:Object.freeze({streaming:'declared',modelDiscovery:'declared',healthCheck:'declared'}),
     validateConfiguration:({name,endpoint})=>validateProviderDetails(name,endpoint),
     discoveryEndpoint:modelDiscoveryEndpoint,
     async discover({endpoint,credential,signal}){
@@ -32,7 +33,8 @@ export function createOpenAIProvider(transport,{discover}={}){
       const body={model,messages,stream:true};
       if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
       try{return await transport(endpoint,{credential,signal,body});}catch{throw providerFailure(signal);}
-    }
+    },
+    async check(request){const stream=await this.stream(request);try{await checkSyntheticStream(stream,request.signal);}catch{throw providerFailure(request.signal);}}
   });
 }
 
@@ -42,6 +44,7 @@ export function createLocalProvider(transport){
   return Object.freeze({
     type:'local-socket',capabilities:formatted.capabilities,validateConfiguration:validateLocalDetails,
     async discover({signal}){try{return await transport.discover({signal});}catch{throw providerFailure(signal);}},
-    async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});}
+    async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});},
+    async check({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.check({model,messages,outputLimitParameter,maxOutputTokens,signal});}
   });
 }

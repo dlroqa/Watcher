@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
 import {createOpenAIProvider,createLocalProvider} from '../server/openai-provider.mjs';
 
 test('OpenAI-compatible adapter formats requests without altering transport inputs',async()=>{
@@ -42,4 +43,13 @@ test('adapter errors are standardized and omit provider details',async()=>{
   const cancelled=new AbortController();cancelled.abort();
   await assert.rejects(adapter.stream({...request,signal:cancelled.signal}),error=>error.code==='cancelled');
   await assert.rejects(adapter.discover({endpoint:'https://example.com/custom',signal:request.signal}),error=>error.code==='unsupported');
+});
+
+test('both provider adapters support a bounded streaming check',async()=>{
+  const makeStream=()=>Readable.from(['data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: [DONE]\n\n']);
+  const transport=async()=>makeStream();transport.discover=async()=>[];
+  const request={model:'m',messages:[{role:'user',content:'fixture'}],outputLimitParameter:'max_tokens',maxOutputTokens:16,signal:new AbortController().signal};
+  for(const adapter of [createOpenAIProvider(async()=>makeStream()),createLocalProvider(transport)]){
+    assert.equal(adapter.capabilities.healthCheck,'declared');await adapter.check(request);
+  }
 });

@@ -6,7 +6,6 @@ import {openProviderStream,openProviderModels} from './outbound.mjs';
 import {createOpenAIProvider,createLocalProvider,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
-import {checkSyntheticStream} from './provider-check.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
@@ -485,8 +484,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(request.adminUser.id,day);
       if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}`,Date.now());
-      const stream=await (config.is_local?localProvider:inferenceProvider).stream({endpoint:config.endpoint,credential,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
-      await checkSyntheticStream(stream,controller.signal);
+      await (config.is_local?localProvider:inferenceProvider).check({endpoint:config.endpoint,credential,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
       db.exec('BEGIN IMMEDIATE');
       try{
         if(!stillAuthorized()){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator or provider access changed'});}
