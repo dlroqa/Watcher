@@ -24,6 +24,13 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Load local embedding models'}).click();
   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Build temporary index'}).click();
   expect(embeddingRequests).toBe(0);
+  let release,started;const gate=new Promise(resolve=>{release=resolve;}),received=new Promise(resolve=>{started=resolve;});
+  const hold=async route=>{started();await gate;try{await route.abort();}catch{}};
+  await page.route('**/api/memory/embeddings',hold);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await received;
+  await page.getByRole('button',{name:'Stop semantic operation'}).click();release();
+  await expect(page.getByText('Operation stopped. Requests already sent may have been processed and counted.')).toBeVisible();
+  await page.unroute('**/api/memory/embeddings',hold);embeddingRequests=0;
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();
   await expect(page.getByText('Temporary semantic index ready.')).toBeVisible();expect(embeddingRequests).toBe(2);
   await page.getByLabel('Search saved memories').fill('meaning');
