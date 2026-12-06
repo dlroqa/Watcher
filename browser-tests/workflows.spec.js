@@ -2,6 +2,27 @@ import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+test('chat model refresh preserves drafts and requires a new choice when the selected model disappears',async({page},testInfo)=>{
+  await login(page,'browseruser',testInfo);
+  const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
+  await expect(selector).toHaveValue('test-model');
+  await page.getByLabel('Message').fill('Draft kept during refresh');
+  const first=[{id:'test-model',model_id:'test-model',provider:'Test provider'},{id:'new-model',model_id:'new-model',provider:'New provider'}];
+  const handler=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first})});
+  await page.route('**/api/models',handler);await refresh.click();
+  await expect(selector.locator('option[value="new-model"]')).toHaveCount(1);await expect(selector).toHaveValue('test-model');
+  await page.unroute('**/api/models',handler);
+  const removed=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first.slice(1)})});
+  await page.route('**/api/models',removed);await refresh.click();
+  await expect(selector).toHaveValue('');await expect(page.getByRole('status')).toContainText('selected model is no longer available');
+  await expect(page.getByLabel('Message')).toHaveValue('Draft kept during refresh');await expect(page.getByRole('button',{name:'Send'})).toBeDisabled();
+  await selector.selectOption('new-model');await expect(page.getByRole('button',{name:'Send'})).toBeEnabled();
+  await page.unroute('**/api/models',removed);
+  await page.route('**/api/models',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})}));
+  await refresh.click();await expect(page.getByRole('alert')).toContainText('Could not refresh models');
+  await expect(selector).toHaveValue('new-model');await expect(page.getByLabel('Message')).toHaveValue('Draft kept during refresh');
+});
+
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   await login(page,'browseradmin',testInfo);
   {

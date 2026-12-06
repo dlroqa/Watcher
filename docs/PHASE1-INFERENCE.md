@@ -8,7 +8,7 @@ Cloud traffic uses the existing HTTPS hostname policy, public IPv4 filtering, DN
 
 Local providers are explicitly enabled by the operator through one protected Unix socket. An administrator can register, enable, discover and check models through the existing management interface. The local adapter never receives cloud credentials or an arbitrary internal URL. The optional operator-run proxy permits only chat and model-list routes: loopback mode targets a fixed host loopback port; private HTTPS mode targets one pinned RFC 1918 IPv4 address with explicit CA and TLS hostname verification. The operator controls the socket and proxy configuration, including any separate private-engine credential. See [LOCAL-INFERENCE.md](LOCAL-INFERENCE.md) for setup, Docker namespace and permission requirements.
 
-Model capability labels are administrator declarations. A separately confirmed synthetic streaming check records dated evidence for one configuration; it does not guarantee future behavior or verify vision, tools or embeddings. Model discovery does not itself register a model or verify its capabilities.
+Model capability labels are administrator declarations. A separately confirmed synthetic streaming check records dated evidence for one configuration; it does not guarantee future behavior or verify vision, tools or embeddings. Model discovery does not itself register a model or verify its capabilities. Chat users can refresh their available model list without signing out; an unavailable selection is cleared so they can explicitly choose another model.
 
 ## Migration and evidence
 
