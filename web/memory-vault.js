@@ -14,17 +14,25 @@ async function encrypt(key,account,id,value){const iv=crypto.getRandomValues(new
 async function decrypt(key,account,id,record){return crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(account,id)},key,record.ciphertext);}
 function get(db,store,key){return new Promise((resolve,reject)=>{const tx=db.transaction(store),request=tx.objectStore(store).get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 function write(db,store,method,value){return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store)[method](value);tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||new Error('Vault write failed'));});}
-function writeMemory(db,account,id,encrypted){return new Promise((resolve,reject)=>{
-  let count=0,total=encrypted.ciphertext.byteLength,limitExceeded=false;
-  const tx=db.transaction('records','readwrite'),store=tx.objectStore('records'),range=IDBKeyRange.bound([account,''],[account,[]],false,true),cursor=store.openCursor(range);
-  cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}c.continue();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){limitExceeded=true;tx.abort();return;}store.put({account,id,...encrypted});};
-  tx.oncomplete=resolve;tx.onabort=()=>reject(limitExceeded?new Error('Vault is full; delete memories before saving more.'):tx.error||new Error('Vault write failed'));
+function writeMemory(db,account,id,encrypted,stamp){return new Promise((resolve,reject)=>{
+  let count=0,total=encrypted.ciphertext.byteLength,reason='Vault write failed';
+  const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
+  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}c.continue();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; delete memories before saving more.';tx.abort();return;}store.put({account,id,...encrypted});};};
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
 });}
 function base64(bytes){const array=new Uint8Array(bytes);let binary='';for(let i=0;i<array.length;i++)binary+=String.fromCharCode(array[i]);return btoa(binary);}
 function bytes(text,max){if(typeof text!=='string'||text.length>Math.ceil(max/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text))throw new Error('Invalid vault backup');const binary=atob(text);if(binary.length>max)throw new Error('Invalid vault backup');return Uint8Array.from(binary,c=>c.charCodeAt(0));}
 function packed(record){return {iv:base64(record.iv),ciphertext:base64(record.ciphertext)};}
+function safeStamp(record){try{return JSON.stringify([record.version,record.iterations,base64(record.salt),packed(record)]);}catch{return null;}}
 function unpack(record,max){if(!record||typeof record!=='object')throw new Error('Invalid vault backup');const iv=bytes(record.iv,12),ciphertext=bytes(record.ciphertext,max);if(iv.length!==12||ciphertext.length<16)throw new Error('Invalid vault backup');return {iv,ciphertext};}
 function snapshot(db,account){return new Promise((resolve,reject)=>{let total=0;const records=[],tx=db.transaction(['vaults','records']),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true),cursor=tx.objectStore('records').openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){records.push(c.value);total+=c.value.ciphertext?.byteLength||0;if(records.length>MAX_BACKUP_RECORDS||total>MAX_BACKUP){tx.abort();return;}c.continue();}};tx.oncomplete=()=>resolve({vault:vault.result,records});tx.onabort=()=>reject(tx.error||new Error('Vault backup limit exceeded'));});}
+function deleteMemory(db,account,id,stamp){return new Promise((resolve,reject)=>{let changed=false;const tx=db.transaction(['vaults','records'],'readwrite'),request=tx.objectStore('vaults').get(account);request.onsuccess=()=>{if(safeStamp(request.result)!==stamp){changed=true;tx.abort();return;}tx.objectStore('records').delete([account,id]);};tx.oncomplete=resolve;tx.onabort=()=>reject(changed?new Error('Vault key changed; unlock again.'):tx.error||new Error('Vault delete failed'));});}
+function commitRotation(db,account,stamp,records,metadata,replacements){return new Promise((resolve,reject)=>{
+  let changed=false,count=0;const expected=new Map(records.map(record=>[record.id,JSON.stringify(packed(record))]));
+  const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
+  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){changed=true;tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){let current;try{current=JSON.stringify(packed(c.value));}catch{}if(!expected.has(c.value.id)||expected.get(c.value.id)!==current){changed=true;tx.abort();return;}count++;c.continue();return;}if(count!==records.length){changed=true;tx.abort();return;}tx.objectStore('vaults').put(metadata);for(const record of replacements)store.put(record);};};
+  tx.oncomplete=resolve;tx.onabort=()=>reject(changed?new Error('Vault changed during passphrase rotation; try again.'):tx.error||new Error('Passphrase rotation failed'));
+});}
 
 // Restores only into an empty account slot; all records and metadata are added atomically.
 export async function restoreMemoryVault(account,password,backup){
@@ -54,7 +62,7 @@ export async function createMemoryVault(account,password){
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt);
     const verifier=await encrypt(key,account,'$verifier',encoder.encode('watcher-memory-vault-v1'));
     await write(db,'vaults','add',{account,version:1,salt,iterations:ITERATIONS,...verifier});
-    return new MemoryVault(db,account,key);
+    return new MemoryVault(db,account,key,{account,version:1,salt,iterations:ITERATIONS,...verifier});
   }catch(error){db.close();throw error;}
 }
 export async function unlockMemoryVault(account,password){
@@ -65,12 +73,12 @@ export async function unlockMemoryVault(account,password){
     const key=await keyFor(password,record.salt);
     let value;try{value=decoder.decode(await decrypt(key,account,'$verifier',record));}catch{throw new Error('Unable to unlock vault');}
     if(value!=='watcher-memory-vault-v1')throw new Error('Unable to unlock vault');
-    return new MemoryVault(db,account,key);
+    return new MemoryVault(db,account,key,record);
   }catch(error){db.close();throw error;}
 }
 class MemoryVault{
-  #db;#account;#key;#channel;
-  constructor(db,account,key){this.#db=db;this.#account=account;this.#key=key;this.#channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;}
+  #db;#account;#key;#channel;#stamp;
+  constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
   onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};this.#channel?.addEventListener('message',handler);return ()=>this.#channel?.removeEventListener('message',handler);}
   #notify(){this.#channel?.postMessage({type:'changed',account:this.#account});}
@@ -80,20 +88,29 @@ class MemoryVault{
     let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
     const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
-    await writeMemory(this.#db,this.#account,id,encrypted);this.#notify();
+    await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp);this.#notify();
   }
   async get(id){
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
     if(!record)return null;
     try{const text=decoder.decode(await decrypt(key,this.#account,id,record));this.#unlocked();return JSON.parse(text);}catch{throw new Error('Memory could not be decrypted');}
   }
-  async delete(id){identifier(id);this.#unlocked();await write(this.#db,'records','delete',[this.#account,id]);this.#notify();}
+  async delete(id){identifier(id);this.#unlocked();await deleteMemory(this.#db,this.#account,id,this.#stamp);this.#notify();}
+  async changePassphrase(password){
+    passphrase(password);const oldKey=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
+    if(safeStamp(vault)!==this.#stamp)throw new Error('Vault key changed; unlock again.');
+    const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt),replacements=[];
+    for(const record of records){let plaintext;try{plaintext=await decrypt(oldKey,this.#account,record.id,record);}catch{throw new Error('Memory could not be decrypted; passphrase unchanged.');}const encrypted=await encrypt(key,this.#account,record.id,plaintext);replacements.push({account:this.#account,id:record.id,...encrypted});}
+    const verifier=await encrypt(key,this.#account,'$verifier',encoder.encode('watcher-memory-vault-v1')),metadata={account:this.#account,version:1,salt,iterations:ITERATIONS,...verifier};
+    this.#unlocked();await commitRotation(this.#db,this.#account,this.#stamp,records,metadata,replacements);
+    this.#key=key;this.#stamp=safeStamp(metadata);this.#notify();
+  }
   async listIds(){
     this.#unlocked();return new Promise((resolve,reject)=>{const ids=[],tx=this.#db.transaction('records'),range=IDBKeyRange.bound([this.#account,''],[this.#account,[]],false,true),request=tx.objectStore('records').openKeyCursor(range);request.onsuccess=()=>{const cursor=request.result;if(cursor){ids.push(cursor.primaryKey[1]);cursor.continue();}else resolve(ids);};request.onerror=()=>reject(request.error);});
   }
   async exportBackup(){
     const key=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
-    if(!vault)throw new Error('Vault unavailable');
+    if(safeStamp(vault)!==this.#stamp)throw new Error('Vault key changed; unlock again.');
     const payload=JSON.stringify({account:this.#account,version:vault.version,iterations:vault.iterations,salt:base64(vault.salt),verifier:packed(vault),records:records.map(record=>({id:record.id,...packed(record)}))});
     if(payload.length>MAX_BACKUP-1024)throw new Error('Vault backup limit exceeded');
     const digest=await crypto.subtle.digest('SHA-256',encoder.encode(payload)),seal=await encrypt(key,this.#account,'$backup',digest);this.#unlocked();

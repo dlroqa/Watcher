@@ -39,6 +39,28 @@ test('vault changes notify other instances of the same account',async({page})=>{
   expect(result).toEqual({afterOther:0,afterSame:1});
 });
 
+test('passphrase rotation preserves records and rejects old-key writes atomically',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const oldPassword='correct horse battery staple',newPassword='a different long passphrase';
+    const first=await createMemoryVault('alice',oldPassword);await first.put('one',{text:'preserved'});const oldTab=await unlockMemoryVault('alice',oldPassword);
+    await first.changePassphrase(newPassword);const current=await first.get('one');
+    let staleWrite=false,staleDelete=false;try{await oldTab.put('two',{text:'must not write'});}catch{staleWrite=true;}try{await oldTab.delete('one');}catch{staleDelete=true;}
+    oldTab.lock();first.lock();let oldRejected=false;try{await unlockMemoryVault('alice',oldPassword);}catch{oldRejected=true;}
+    const reopened=await unlockMemoryVault('alice',newPassword),after=await reopened.get('one'),missing=await reopened.get('two');reopened.lock();
+    const corrupt=await createMemoryVault('bob',oldPassword);await corrupt.put('good',{text:'safe'});await corrupt.put('bad',{text:'damaged'});
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite'),store=tx.objectStore('records'),req=store.get(['bob','bad']);req.onsuccess=()=>{const record=req.result;record.ciphertext=new Uint8Array(32);store.put(record);};tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
+    let corruptionRejected=false;try{await corrupt.changePassphrase(newPassword);}catch{corruptionRejected=true;}const good=await corrupt.get('good');corrupt.lock();
+    const stillOld=await unlockMemoryVault('bob',oldPassword);stillOld.lock();
+    return {current,staleWrite,staleDelete,oldRejected,after,missing,corruptionRejected,good};
+  });
+  expect(result).toEqual({current:{text:'preserved'},staleWrite:true,staleDelete:true,oldRejected:true,after:{text:'preserved'},missing:null,corruptionRejected:true,good:{text:'safe'}});
+});
+
 test('concurrent vault writes respect the backup record limit',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
