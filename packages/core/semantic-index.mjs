@@ -1,0 +1,39 @@
+import {hybridRetrieve} from './hybrid-retrieval.mjs';
+
+// This component trusts its caller to supply a local adapter and authorized
+// records. It cannot prevent an adapter from transmitting the text it receives.
+const MAX_DOCUMENTS=1000,MAX_TEXT=16000,MAX_QUERY=1000,MAX_DIMENSIONS=4096;
+function checkSignal(signal){if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');if(signal?.aborted)throw new Error('Semantic indexing cancelled');}
+function checkVector(vector,dimension){
+  if(!Array.isArray(vector)||vector.length!==dimension)throw new Error('Invalid embedding');
+  let norm=0;for(const n of vector){if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e6)throw new Error('Invalid embedding');norm+=n*n;}
+  if(!norm||!Number.isFinite(norm))throw new Error('Invalid embedding');return [...vector];
+}
+
+// The model identifier must change whenever the embedding space changes.
+export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
+  checkSignal(signal);
+  if(typeof scope!=='string'||!scope||scope.length>256||!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||!adapter||typeof adapter.model!=='string'||!adapter.model||adapter.model.length>256||!Number.isInteger(adapter.dimensions)||adapter.dimensions<1||adapter.dimensions>MAX_DIMENSIONS||typeof adapter.embed!=='function')throw new Error('Invalid semantic index configuration');
+  const model=adapter.model,dimensions=adapter.dimensions,embed=adapter.embed.bind(adapter),ids=new Set(),snapshot=[];
+  for(const doc of documents){if(!doc||typeof doc.id!=='string'||!doc.id||doc.id.length>256||ids.has(doc.id)||typeof doc.text!=='string'||!doc.text||doc.text.length>MAX_TEXT)throw new Error('Invalid semantic document');ids.add(doc.id);snapshot.push({id:doc.id,text:doc.text});}
+  const indexed=[];
+  for(const doc of snapshot){checkSignal(signal);const embedding=checkVector(await embed(doc.text,{purpose:'document',signal}),dimensions);checkSignal(signal);indexed.push({...doc,scope,embeddingModel:model,embedding});}
+  let disposed=false,busy=false,activeSearch=null;
+  return {
+    get size(){return indexed.length;},
+    dispose(){disposed=true;activeSearch?.abort();indexed.length=0;},
+    async search(query,{limit=10,minSemanticScore=0,signal:searchSignal}={}){
+      checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
+      if(typeof query!=='string'||!query.trim()||query.length>MAX_QUERY)throw new Error('Invalid semantic query');
+      if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
+      if(busy)throw new Error('Semantic search already running');busy=true;
+      const controller=new AbortController(),cancel=()=>controller.abort();activeSearch=controller;
+      searchSignal?.addEventListener('abort',cancel,{once:true});
+      try{
+        const embedding=checkVector(await embed(query,{purpose:'query',signal:controller.signal}),dimensions);
+        if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
+        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,minSemanticScore,signal:controller.signal});
+      }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}
+    }
+  };
+}

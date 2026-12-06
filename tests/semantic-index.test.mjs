@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
+
+// Fixed vectors model a local adapter; these fixtures do not claim semantic quality.
+const adapter={model:'fixture-v1',dimensions:2,embed:async(text)=>text.includes('garden')?[1,0]:text.includes('plants')?[0.9,0.1]:[0,1]};
+test('a scoped index combines semantic and keyword matches and can be disposed',async()=>{
+  const index=await buildSemanticIndex({scope:'account-a',adapter,documents:[{id:'a',text:'garden notes'},{id:'b',text:'plants outside'},{id:'c',text:'weather forecast'}]});
+  assert.equal(index.size,3);
+  assert.deepEqual((await index.search('garden')).map(x=>x.id),['a','b']);
+  index.dispose();assert.equal(index.size,0);await assert.rejects(index.search('garden'),/disposed/);
+});
+test('index validates vectors, document identities and cancellation',async()=>{
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter,documents:[{id:'x',text:'garden'},{id:'x',text:'plants'}]}),/document/);
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter:{...adapter,embed:async()=>[0,0]},documents:[{id:'x',text:'garden'}]}),/embedding/);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter,documents:[],signal:controller.signal}),/cancelled/);
+});
+test('disposing or cancelling during embedding discards the pending result',async()=>{
+  let release,started;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+  const slow={...adapter,embed:async(text,{purpose})=>{if(purpose==='query'){started();await gate;}return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:slow,documents:[{id:'x',text:'garden'}]});
+  const pending=index.search('garden');await entered;index.dispose();release();await assert.rejects(pending,/disposed/);
+  let unblock,ready;const wait=new Promise(resolve=>{unblock=resolve;}),running=new Promise(resolve=>{ready=resolve;});
+  const controller=new AbortController(),task=buildSemanticIndex({scope:'a',documents:[{id:'x',text:'garden'}],signal:controller.signal,adapter:{...adapter,embed:async()=>{ready();await wait;return [1,0];}}});
+  await running;controller.abort();unblock();await assert.rejects(task,/cancelled/);
+});
+
+
+test('disposing an index signals the in-flight query adapter to stop',async()=>{
+  let started,received;const ready=new Promise(resolve=>{started=resolve;});
+  const local={...adapter,embed:async(_text,{purpose,signal})=>{
+    if(purpose==='document')return [1,0];
+    received=signal;started();return await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('adapter stopped')),{once:true}));
+  }};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'x',text:'garden'}]});
+  const pending=index.search('garden');await ready;index.dispose();assert.equal(received.aborted,true);await assert.rejects(pending,/adapter stopped/);assert.equal(index.size,0);
+});
+
+test('search cancellation is forwarded and a subsequent search can run',async()=>{
+  let started,received;const ready=new Promise(resolve=>{started=resolve;});let calls=0;
+  const local={...adapter,embed:async(_text,{purpose,signal})=>{
+    if(purpose==='document'||++calls>1)return [1,0];
+    received=signal;started();return await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('adapter stopped')),{once:true}));
+  }};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'x',text:'garden'}]}),controller=new AbortController();
+  const pending=index.search('garden',{signal:controller.signal});await ready;controller.abort();assert.equal(received.aborted,true);await assert.rejects(pending,/adapter stopped/);
+  assert.equal((await index.search('garden'))[0].id,'x');index.dispose();
+});
+
+
+test('semantic threshold is validated before embedding and applied to search',async()=>{
+  let queries=0;const local={...adapter,embed:async(text,options)=>{if(options.purpose==='query')queries++;return text==='weak'?[0.5,0.8660254]:[1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'weak',text:'weak'},{id:'strong',text:'strong'}]});
+  await assert.rejects(index.search('query',{minSemanticScore:2}),/threshold/);assert.equal(queries,0);
+  assert.deepEqual((await index.search('query',{minSemanticScore:0.8})).map(item=>item.id),['strong']);assert.equal(queries,1);index.dispose();
+});

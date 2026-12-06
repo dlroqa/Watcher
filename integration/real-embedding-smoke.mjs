@@ -1,0 +1,66 @@
+// Synthetic, credential-free smoke test against an operator-bound local engine.
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+import {createLocalEngineProxy} from '../server/local-engine-proxy.mjs';
+import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
+import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
+import {documents,queries,noAnswerQueries,scoreRanks,thresholdTradeoff} from './fixtures/retrieval-evaluation.mjs';
+
+const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
+const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
+try{
+  await proxy.listen();const db=openDatabase(':memory:');app=buildApp(db,{localInferenceSocket:socketPath,enableLocalEmbeddings:true});
+  const admin=await createUser(db,'fixture-admin','synthetic-password-long','admin');
+  const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+  const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Fixture'}});assert.equal(created.statusCode,201);
+  const id=created.json().provider.id;
+  assert.equal((await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}})).statusCode,200);
+  const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers,payload:{model:'watcher-embedding-fixture'}});assert.equal(registered.statusCode,201);
+  const model=registered.json().model.id;
+  assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/models/${model}/capabilities`,headers,payload:{declared:['embeddings']}})).statusCode,200);
+  const listing=await app.inject({method:'GET',url:'/api/memory/embedding-models',headers});assert.equal(listing.statusCode,200);
+  const epoch=listing.json().models.find(entry=>entry.id===model)?.epoch;assert.ok(Number.isSafeInteger(epoch));
+  const request=(text,expectedEpoch=epoch)=>app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model,text,confirm:true,expectedEpoch}});
+  assert.equal((await request('synthetic stale request',epoch+1)).statusCode,409);
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id),undefined);
+  const first=await request('search_document: A synthetic garden note about tomatoes.');assert.equal(first.statusCode,200,first.body);
+  const second=await request('search_query: Where do tomatoes grow?');assert.equal(second.statusCode,200,second.body);
+  assert.equal(first.json().epoch,epoch);assert.equal(second.json().epoch,epoch);
+  const a=first.json().embedding,b=second.json().embedding;
+  assert.equal(a.length,768);assert.equal(b.length,768);assert.ok(a.every(Number.isFinite)&&b.every(Number.isFinite));assert.notDeepEqual(a,b);
+  const vectors=new Map(),adapter={model:'fixture-nomic-v1',dimensions:768,embed:async(text,{purpose})=>{const result=await request(`${purpose==='document'?'search_document: ':'search_query: '}${text}`);assert.equal(result.statusCode,200,result.body);const embedding=result.json().embedding;vectors.set(`${purpose}:${text}`,embedding);return embedding;}};
+  const index=await buildSemanticIndex({scope:admin.id,adapter,documents:[
+    {id:'cat',text:'A kitten sleeps on the sofa.'},
+    {id:'garden',text:'Tomatoes grow in the backyard garden.'},
+    {id:'space',text:'An astronaut studies distant stars.'}
+  ]});
+  try{
+    assert.equal((await index.search('feline resting indoors'))[0]?.id,'cat');
+    assert.equal((await index.search('cultivating vegetables outdoors'))[0]?.id,'garden');
+  }finally{index.dispose();}
+  const evaluation=await buildSemanticIndex({scope:admin.id,adapter,documents}),hybridRanks=[],keywordRanks=[];let hybridNoAnswer=0,keywordNoAnswer=0;
+  try{
+    for(const query of queries){
+      const hybrid=await evaluation.search(query.text),keyword=hybridRetrieve({scope:admin.id,documents:documents.map(doc=>({...doc,scope:admin.id})),query:query.text});
+      hybridRanks.push(hybrid.findIndex(result=>result.id===query.relevant)+1);
+      keywordRanks.push(keyword.findIndex(result=>result.id===query.relevant)+1);
+    }
+    for(const query of noAnswerQueries){
+      if((await evaluation.search(query)).length)hybridNoAnswer++;
+      if(hybridRetrieve({scope:admin.id,documents:documents.map(doc=>({...doc,scope:admin.id})),query}).length)keywordNoAnswer++;
+    }
+  }finally{evaluation.dispose();}
+  console.log('Synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(hybridRanks),keyword:scoreRanks(keywordRanks),noAnswer:{cases:noAnswerQueries.length,hybridWithResults:hybridNoAnswer,keywordWithResults:keywordNoAnswer}}));
+  function cosine(x,y){let dot=0,nx=0,ny=0;for(let i=0;i<x.length;i++){dot+=x[i]*y[i];nx+=x[i]*x[i];ny+=y[i]*y[i];}return dot/Math.sqrt(nx*ny);}
+  function top(text){const query=vectors.get(`query:${text}`);return documents.map(doc=>({id:doc.id,score:cosine(query,vectors.get(`document:${doc.text}`))})).sort((x,y)=>y.score-x.score)[0];}
+  const positive=queries.map(query=>{const best=top(query.text);return {score:best.score,correct:best.id===query.relevant};}),negative=noAnswerQueries.map(query=>top(query).score);
+  console.log('Synthetic semantic-only cutoff diagnostic:',JSON.stringify(thresholdTradeoff(positive,negative,[0.3,0.4,0.5,0.6,0.7,0.8])));
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
+}finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}

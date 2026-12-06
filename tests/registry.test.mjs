@@ -6,3 +6,63 @@ test('duplicate registration rejected',()=>{const r=new ConnectorRegistry();r.re
 test('unimplemented connector fails closed',async()=>{const r=new ConnectorRegistry();r.register(manifest);await assert.rejects(r.execute('test',{},{}),/unavailable/);});
 test('wrong environment or missing grant rejected',async()=>{const r=new ConnectorRegistry();r.register(manifest,{execute:async()=>1});await assert.rejects(r.execute('test',{}, {actorId:'a',environment:'server',grants:['test']}),/denied/);await assert.rejects(r.execute('test',{}, {actorId:'a',environment:'browser',grants:[]}),/denied/);});
 test('authorized connector executes',async()=>{const r=new ConnectorRegistry();r.register(manifest,{execute:async x=>x});assert.equal(await r.execute('test',42,{actorId:'a',environment:'browser',grants:['test']}),42);});
+test('connector rejects oversized or unserializable input and output',async()=>{
+ const r=new ConnectorRegistry({maxInputBytes:20,maxOutputBytes:20});r.register(manifest,{execute:async()=>('x'.repeat(30))});
+ const context={actorId:'a',environment:'browser',grants:['test']};
+ await assert.rejects(r.execute('test','x'.repeat(30),context),/input limit/);
+ await assert.rejects(r.execute('test',{},context),/output limit/);
+ const circular={};circular.self=circular;await assert.rejects(r.execute('test',circular,context),/JSON serializable/);
+ await assert.rejects(r.execute('test',{}, {...context,grants:'test'}),/denied/);
+});
+test('timeout signals adapter and does not release a still-running slot',async()=>{
+ const r=new ConnectorRegistry({maxConcurrent:1,timeoutMs:30});let finish,signal;
+ r.register(manifest,{execute:(_input,context)=>{signal=context.signal;return new Promise(resolve=>{finish=resolve;});}});
+ const context={actorId:'a',environment:'browser',grants:['test']};
+ await assert.rejects(r.execute('test',{},context),/timed out/);assert.equal(signal.aborted,true);
+ await assert.rejects(r.execute('test',{},context),/concurrency limit/);
+ finish('done');await new Promise(resolve=>setImmediate(resolve));
+ const controller=new AbortController();controller.abort();await assert.rejects(r.execute('test',{}, {...context,signal:controller.signal}),/cancelled/);
+});
+
+
+test('retiring a connector cancels active work and keeps its slot until it settles',async()=>{
+ const r=new ConnectorRegistry({maxConcurrent:1,timeoutMs:5000});let release,started,signal;
+ const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+ r.register(manifest,{execute:async(_input,context)=>{signal=context.signal;started();await gate;return 'stale';}});
+ r.register({id:'other',version:1,environment:'browser'},{execute:async()=>42});
+ const context={actorId:'a',environment:'browser',grants:['test','other']};
+ const pending=r.execute('test',{},context);await ready;
+ assert.equal(r.retire('test'),true);assert.equal(r.retire('test'),true);assert.equal(r.retire('missing'),false);
+ await assert.rejects(pending,/cancelled or timed out/);assert.equal(signal.aborted,true);
+ assert.equal(r.list().find(item=>item.id==='test').available,false);
+ await assert.rejects(r.execute('test',{},context),/unavailable/);
+ await assert.rejects(r.execute('other',{},context),/concurrency limit/);
+ assert.throws(()=>r.register(manifest,{execute:async()=>1}),/Duplicate/);
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(await r.execute('other',{},context),42);
+});
+
+test('retiring before dispatch prevents an adapter from starting',async()=>{
+ const r=new ConnectorRegistry();let called=false;
+ r.register(manifest,{execute:async()=>{called=true;return 1;}});
+ const pending=r.execute('test',{}, {actorId:'a',environment:'browser',grants:['test']});
+ r.retire('test');await assert.rejects(pending,/cancelled or timed out/);await new Promise(resolve=>setImmediate(resolve));assert.equal(called,false);
+});
+
+
+test('connector input, output and authorization context are detached snapshots',async()=>{
+ const r=new ConnectorRegistry();let adapterOutput,adapterContext;
+ r.register(manifest,{execute:async(input,context)=>{adapterContext=context;input.nested.value='adapter';context.grants.push('extra');adapterOutput={nested:{value:'output'},ignored:undefined};return adapterOutput;}});
+ const input={nested:{value:'original'},ignored:undefined},grants=['test'];
+ const result=await r.execute('test',input,{actorId:'a',environment:'browser',grants,hostSecret:'must-not-cross'});
+ assert.deepEqual(input,{nested:{value:'original'},ignored:undefined});assert.deepEqual(grants,['test']);
+ assert.equal('hostSecret' in adapterContext,false);assert.equal(adapterContext.actorId,'a');assert.equal(adapterContext.environment,'browser');
+ assert.deepEqual(result,{nested:{value:'output'}});adapterOutput.nested.value='changed';assert.equal(result.nested.value,'output');
+});
+
+test('connector enforces limits on the same serialized input the adapter receives',async()=>{
+ const r=new ConnectorRegistry({maxInputBytes:30});let received;
+ r.register(manifest,{execute:async input=>{received=input;return true;}});
+ const input={toJSON(){return {visible:'bounded'};},hidden:'x'.repeat(1000)};
+ assert.equal(await r.execute('test',input,{actorId:'a',environment:'browser',grants:['test']}),true);
+ assert.deepEqual(received,{visible:'bounded'});
+});

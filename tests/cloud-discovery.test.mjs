@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+import {modelDiscoveryEndpoint,parseModelList} from '../server/model-discovery.mjs';
+
+test('cloud discovery is administrator initiated and scoped to the configured origin',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  let seen;const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async(endpoint,options)=>{seen={endpoint,...options};return ['fixture'];}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id);
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{name:'Cloud',endpoint:'https://example.com/v1/chat/completions',credential:'private-key'}});const id=created.json().provider.id;
+    const url=`/api/admin/providers/${id}/discover`;
+    assert.equal((await app.inject({method:'POST',url,headers:uh})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url,headers:ah})).statusCode,503);
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
+    const response=await app.inject({method:'POST',url,headers:ah});assert.equal(response.statusCode,200);assert.deepEqual(response.json().models,['fixture']);
+    assert.equal(seen.endpoint,'https://example.com/v1/models');assert.equal(seen.credential,'private-key');assert.ok(!response.body.includes('private-key'));
+    assert.equal(db.prepare('SELECT count(*) AS n FROM models WHERE provider_id=?').get(id).n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+    assert.equal(modelDiscoveryEndpoint('https://example.com/custom'),null);
+    assert.equal(modelDiscoveryEndpoint('https://example.com/v1/chat/completions?key=secret'),null);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+test('cloud discovery discards results when provider access changes',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  let start,release;const started=new Promise(resolve=>{start=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>{start();await gate;return ['fixture'];}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'Cloud',endpoint:'https://example.com/v1/chat/completions',credential:'private-key'}});const id=created.json().provider.id;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    const pending=app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers});await started;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:false}});release();
+    assert.equal((await pending).statusCode,403);assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  }finally{release();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+
+test('malformed provider model lists return a sanitized error code',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>parseModelList('{"private-key":')});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'Cloud',endpoint:'https://example.com/v1/chat/completions',credential:'private-key'}});const id=created.json().provider.id;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    const response=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers});
+    assert.equal(response.statusCode,502);assert.equal(response.json().code,'provider_invalid_response');assert.doesNotMatch(response.body,/private-key/);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});

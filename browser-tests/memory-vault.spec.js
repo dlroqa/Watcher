@@ -1,0 +1,135 @@
+import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+
+test('encrypted memory stays local, unlocks by passphrase, and detects record substitution',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const vault=await createMemoryVault('alice','correct horse battery staple');
+    await vault.put('one',{text:'secret memory phrase',embedding:[0.2,0.4]});
+    const ids=await vault.listIds(),value=await vault.get('one');
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    const stored=await new Promise((resolve,reject)=>{const req=db.transaction('records').objectStore('records').get(['alice','one']);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    const plaintext=new TextDecoder().decode(stored.ciphertext).includes('secret memory phrase');
+    await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').put({...stored,id:'two'});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
+    let tampered=false;try{await vault.get('two');}catch{tampered=true;}
+    await vault.delete('one');const deleted=await vault.get('one');vault.lock();
+    let locked=false;try{await vault.listIds();}catch{locked=true;}
+    let wrong=false;try{await unlockMemoryVault('alice','incorrect password here');}catch{wrong=true;}
+    const reopened=await unlockMemoryVault('alice','correct horse battery staple');const remaining=await reopened.listIds();reopened.lock();
+    return {ids,value,plaintext,tampered,deleted,locked,wrong,remaining};
+  });
+  expect(result).toEqual({ids:['one'],value:{text:'secret memory phrase',embedding:[0.2,0.4]},plaintext:false,tampered:true,deleted:null,locked:true,wrong:true,remaining:['two']});
+});
+
+test('vault changes notify other instances of the same account',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple';
+    const first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password),other=await createMemoryVault('bob',password);let calls=0;
+    let received;const changed=new Promise(resolve=>{received=resolve;});first.onChange(()=>{calls++;received();});
+    await other.put('other',{text:'other account'});await new Promise(resolve=>setTimeout(resolve,100));const afterOther=calls;
+    await second.put('one',{text:'synthetic'});await changed;const afterSame=calls;
+    first.lock();second.lock();other.lock();return {afterOther,afterSame};
+  });
+  expect(result).toEqual({afterOther:0,afterSame:1});
+});
+
+test('passphrase rotation preserves records and rejects old-key writes atomically',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const oldPassword='correct horse battery staple',newPassword='a different long passphrase';
+    const first=await createMemoryVault('alice',oldPassword);await first.put('one',{text:'preserved'});const oldTab=await unlockMemoryVault('alice',oldPassword);
+    await first.changePassphrase(newPassword);const current=await first.get('one');
+    let staleWrite=false,staleDelete=false;try{await oldTab.put('two',{text:'must not write'});}catch{staleWrite=true;}try{await oldTab.delete('one');}catch{staleDelete=true;}
+    oldTab.lock();first.lock();let oldRejected=false;try{await unlockMemoryVault('alice',oldPassword);}catch{oldRejected=true;}
+    const reopened=await unlockMemoryVault('alice',newPassword),after=await reopened.get('one'),missing=await reopened.get('two');reopened.lock();
+    const corrupt=await createMemoryVault('bob',oldPassword);await corrupt.put('good',{text:'safe'});await corrupt.put('bad',{text:'damaged'});
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite'),store=tx.objectStore('records'),req=store.get(['bob','bad']);req.onsuccess=()=>{const record=req.result;record.ciphertext=new Uint8Array(32);store.put(record);};tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
+    let corruptionRejected=false;try{await corrupt.changePassphrase(newPassword);}catch{corruptionRejected=true;}const good=await corrupt.get('good');corrupt.lock();
+    const stillOld=await unlockMemoryVault('bob',oldPassword);stillOld.lock();
+    return {current,staleWrite,staleDelete,oldRejected,after,missing,corruptionRejected,good};
+  });
+  expect(result).toEqual({current:{text:'preserved'},staleWrite:true,staleDelete:true,oldRejected:true,after:{text:'preserved'},missing:null,corruptionRejected:true,good:{text:'safe'}});
+});
+
+test('passphrase rotation aborts if another instance adds, edits or deletes a record',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const results=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),oldPassword='correct horse battery staple',newPassword='a different long passphrase',results=[];
+    for(const mode of ['add','edit','delete']){
+      const first=await createMemoryVault(mode,oldPassword);await first.put('one',{text:'original'});const second=await unlockMemoryVault(mode,oldPassword);
+      let release,started;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),subtle=crypto.subtle,original=subtle.deriveKey;
+      Object.defineProperty(subtle,'deriveKey',{configurable:true,value:function(...args){started();return gate.then(()=>original.apply(this,args));}});
+      let rejected=false;
+      try{
+        const pending=first.changePassphrase(newPassword).then(()=>false,()=>true);await entered;
+        if(mode==='add')await second.put('two',{text:'added'});else if(mode==='edit')await second.put('one',{text:'edited'});else await second.delete('one');
+        release();rejected=await pending;
+      }finally{release();delete subtle.deriveKey;}
+      const one=await first.get('one'),two=await first.get('two');first.lock();second.lock();
+      let newRejected=false;try{const unexpected=await unlockMemoryVault(mode,newPassword);unexpected.lock();}catch{newRejected=true;}
+      const old=await unlockMemoryVault(mode,oldPassword);old.lock();results.push({mode,rejected,newRejected,one,two});
+    }
+    return results;
+  });
+  expect(results).toEqual([
+    {mode:'add',rejected:true,newRejected:true,one:{text:'original'},two:{text:'added'}},
+    {mode:'edit',rejected:true,newRejected:true,one:{text:'edited'},two:null},
+    {mode:'delete',rejected:true,newRejected:true,one:null,two:null}
+  ]);
+});
+
+test('concurrent vault writes respect the backup record limit',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const password='correct horse battery staple',first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password);
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite'),store=tx.objectStore('records');for(let i=0;i<999;i++)store.add({account:'alice',id:`fixture-${i}`,iv:new Uint8Array(12),ciphertext:new Uint8Array(16)});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
+    const writes=await Promise.allSettled([first.put('first',{text:'one'}),second.put('second',{text:'two'})]);
+    const ids=await first.listIds(),winner=writes[0].status==='fulfilled'?'first':'second';
+    await first.put(winner,{text:'replacement'});const replacement=await second.get(winner);
+    const large=await createMemoryVault('bob',password),db2=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db2.transaction('records','readwrite');tx.objectStore('records').put({account:'bob',id:'large',iv:new Uint8Array(12),ciphertext:new Uint8Array(5*1024*1024)});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db2.close();
+    let sizeRejected=false;try{await large.put('new',{text:'exceeds limit'});}catch{sizeRejected=true;}
+    await large.delete('large');await large.put('new',{text:'after deletion'});const afterDeletion=await large.get('new');
+    first.lock();second.lock();large.lock();
+    return {statuses:writes.map(x=>x.status).sort(),count:ids.length,replacement,sizeRejected,afterDeletion};
+  });
+  expect(result).toEqual({statuses:['fulfilled','rejected'],count:1000,replacement:{text:'replacement'},sizeRejected:true,afterDeletion:{text:'after deletion'}});
+});
+
+test('encrypted backup restores atomically and rejects wrong passwords or tampering',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault,restoreMemoryVault}=await import('/memory-vault-test-module.js');
+    const password='correct horse battery staple',vault=await createMemoryVault('alice',password);
+    await vault.put('one',{text:'backup secret'});await vault.put('two',{text:'second'});
+    const backup=await vault.exportBackup();vault.lock();
+    let conflict=false;try{await restoreMemoryVault('alice',password,backup);}catch{conflict=true;}
+    await new Promise((resolve,reject)=>{const req=indexedDB.deleteDatabase('watcher-memory-vault');req.onsuccess=resolve;req.onerror=()=>reject(req.error);});
+    let wrong=false;try{await restoreMemoryVault('alice','incorrect password here',backup);}catch{wrong=true;}
+    const altered=JSON.parse(backup),payload=JSON.parse(altered.payload);payload.records.pop();altered.payload=JSON.stringify(payload);
+    let tampered=false;try{await restoreMemoryVault('alice',password,JSON.stringify(altered));}catch{tampered=true;}
+    let wrongAccount=false;try{await restoreMemoryVault('bob',password,backup);}catch{wrongAccount=true;}
+    await restoreMemoryVault('alice',password,backup);
+    const restored=await unlockMemoryVault('alice',password),ids=await restored.listIds(),value=await restored.get('one');restored.lock();
+    return {conflict,wrong,tampered,wrongAccount,ids,value,plaintext:backup.includes('backup secret')};
+  });
+  expect(result).toEqual({conflict:true,wrong:true,tampered:true,wrongAccount:true,ids:['one','two'],value:{text:'backup secret'},plaintext:false});
+});
