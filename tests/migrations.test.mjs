@@ -50,3 +50,20 @@ test('a newer database schema is rejected without altering its version or record
     const raw=new DatabaseSync(path,{readOnly:true});try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,999);assert.equal(raw.prepare('SELECT value FROM settings WHERE key=?').get('marker').value,'keep');}finally{raw.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('a failed provider-evidence migration rolls back schema and data',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-migrate-fail-')),path=join(dir,'watcher.sqlite');
+  try{
+    const db=openDatabase(path);
+    db.exec("INSERT INTO settings(key,value) VALUES('marker','preserved'); DROP TABLE model_checks; DELETE FROM schema_migrations WHERE version=15; CREATE TRIGGER fail_migration BEFORE INSERT ON schema_migrations WHEN NEW.version=15 BEGIN SELECT RAISE(ABORT,'fixture migration failure'); END;");db.close();
+    assert.throws(()=>openDatabase(path),/fixture migration failure/);
+    const raw=new DatabaseSync(path);
+    try{
+      assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,14);
+      assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='model_checks'").get().n,0);
+      assert.equal(raw.prepare("SELECT value FROM settings WHERE key='marker'").get().value,'preserved');
+      raw.exec('DROP TRIGGER fail_migration');
+    }finally{raw.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,15);}finally{recovered.close();}
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
