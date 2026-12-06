@@ -1,6 +1,26 @@
 import {test,expect} from '@playwright/test';
 
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+test('encrypted memories can be saved, backed up, locked and added to a draft',async({page})=>{
+  await login(page,'browseruser');
+  await page.getByRole('button',{name:'Encrypted memories'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
+  await page.getByLabel('Confirm passphrase for new vault').fill('correct horse battery staple');
+  await page.getByRole('button',{name:'Create vault'}).click();
+  await page.getByLabel('New memory').fill('A private saved fact');
+  await page.getByRole('button',{name:'Save memory'}).click();
+  await expect(page.getByText('A private saved fact')).toBeVisible();
+  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download encrypted backup'}).click();
+  const download=await downloadPromise,stream=await download.createReadStream();let backup='';for await(const chunk of stream)backup+=chunk;
+  expect(backup).not.toContain('A private saved fact');
+  await page.getByRole('button',{name:'Lock vault'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
+  await page.getByRole('button',{name:'Unlock vault'}).click();
+  await expect(page.getByText('A private saved fact')).toBeVisible();
+  await page.getByRole('button',{name:'Add to draft'}).click();
+  await expect(page.getByLabel('Message')).toHaveValue('Saved memory:\nA private saved fact');
+  await expect(page.getByText('Memory added to your draft. Review it before sending.')).toBeVisible();
+});
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   await login(page,'browseradmin',testInfo);
   await page.getByLabel('Message').fill('A browser test question');
