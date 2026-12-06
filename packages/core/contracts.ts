@@ -1,6 +1,7 @@
 export type Runtime = 'browser' | 'server';
 export interface ConnectorManifest { id: string; version: 1; environment: Runtime; }
 // Authorization data must be supplied by a trusted host, never directly by a requester.
+// Inputs and outputs cross a bounded JSON serialization boundary.
 // Adapters must honor cancellation; this interface is not a process sandbox.
 export interface ExecutionContext { actorId: string; environment: Runtime; grants: readonly string[]; signal: AbortSignal; }
 export interface Connector<I = unknown,O = unknown> { execute(input: I, context: ExecutionContext): Promise<O>; }

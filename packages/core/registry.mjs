@@ -25,8 +25,9 @@ export class ConnectorRegistry {
     if (!entry || entry.retired || typeof entry.adapter?.execute !== 'function') throw new Error('Connector unavailable');
     if (typeof context?.actorId!=='string'||!context.actorId || context.environment !== entry.manifest.environment || !Array.isArray(context.grants)||!context.grants.includes(id)) throw new Error('Access denied');
     if(context.signal?.aborted) throw new Error('Connector cancelled');
-    const size=value=>{let json;try{json=JSON.stringify(value);}catch{throw new Error('Connector data must be JSON serializable');}if(typeof json!=='string')throw new Error('Connector data must be JSON serializable');return new TextEncoder().encode(json).length;};
-    if(size(input)>this.#limits.maxInputBytes)throw new Error('Connector input limit exceeded');
+    const snapshot=(value,limit,direction)=>{let json;try{json=JSON.stringify(value);}catch{throw new Error('Connector data must be JSON serializable');}if(typeof json!=='string')throw new Error('Connector data must be JSON serializable');if(new TextEncoder().encode(json).length>limit)throw new Error(`Connector ${direction} limit exceeded`);return JSON.parse(json);};
+    const safeInput=snapshot(input,this.#limits.maxInputBytes,'input');
+    const safeContext={actorId:context.actorId,environment:context.environment,grants:[...context.grants]};
     if(this.#active>=this.#limits.maxConcurrent)throw new Error('Connector concurrency limit exceeded');
     this.#active++;
     const controller=new AbortController();
@@ -36,9 +37,8 @@ export class ConnectorRegistry {
     const timer=setTimeout(cancel,this.#limits.timeoutMs);
     let onAbort;
     const stopped=new Promise((_,reject)=>{onAbort=()=>reject(new Error('Connector cancelled or timed out'));controller.signal.addEventListener('abort',onAbort,{once:true});});
-    const task=Promise.resolve().then(()=>{if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');return entry.adapter.execute(input,{...context,signal:controller.signal});}).then(output=>{
-      if(size(output)>this.#limits.maxOutputBytes)throw new Error('Connector output limit exceeded');
-      return output;
+    const task=Promise.resolve().then(()=>{if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');return entry.adapter.execute(safeInput,{...safeContext,signal:controller.signal});}).then(output=>{
+      return snapshot(output,this.#limits.maxOutputBytes,'output');
     });
     // A timed-out adapter keeps its slot until it actually settles; timeout is cooperative.
     const settled=()=>{entry.active.delete(controller);this.#active--;};

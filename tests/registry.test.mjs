@@ -47,3 +47,22 @@ test('retiring before dispatch prevents an adapter from starting',async()=>{
  const pending=r.execute('test',{}, {actorId:'a',environment:'browser',grants:['test']});
  r.retire('test');await assert.rejects(pending,/cancelled or timed out/);await new Promise(resolve=>setImmediate(resolve));assert.equal(called,false);
 });
+
+
+test('connector input, output and authorization context are detached snapshots',async()=>{
+ const r=new ConnectorRegistry();let adapterOutput,adapterContext;
+ r.register(manifest,{execute:async(input,context)=>{adapterContext=context;input.nested.value='adapter';context.grants.push('extra');adapterOutput={nested:{value:'output'},ignored:undefined};return adapterOutput;}});
+ const input={nested:{value:'original'},ignored:undefined},grants=['test'];
+ const result=await r.execute('test',input,{actorId:'a',environment:'browser',grants,hostSecret:'must-not-cross'});
+ assert.deepEqual(input,{nested:{value:'original'},ignored:undefined});assert.deepEqual(grants,['test']);
+ assert.equal('hostSecret' in adapterContext,false);assert.equal(adapterContext.actorId,'a');assert.equal(adapterContext.environment,'browser');
+ assert.deepEqual(result,{nested:{value:'output'}});adapterOutput.nested.value='changed';assert.equal(result.nested.value,'output');
+});
+
+test('connector enforces limits on the same serialized input the adapter receives',async()=>{
+ const r=new ConnectorRegistry({maxInputBytes:30});let received;
+ r.register(manifest,{execute:async input=>{received=input;return true;}});
+ const input={toJSON(){return {visible:'bounded'};},hidden:'x'.repeat(1000)};
+ assert.equal(await r.execute('test',input,{actorId:'a',environment:'browser',grants:['test']}),true);
+ assert.deepEqual(received,{visible:'bounded'});
+});
