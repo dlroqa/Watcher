@@ -46,6 +46,9 @@ test('provider deadline and client cancellation interrupt stalled DNS resolution
   const request=openProviderStream('https://provider.test',{body:{},credential:'key',signal:controller.signal},dependencies);
   controller.abort(new Error('client stopped'));
   await assert.rejects(request,/client stopped/);
+  await assert.rejects(openProviderModels('https://provider.test/v1/models',{credential:'key',totalTimeoutMs:30},dependencies),/deadline/);
+  const discoveryController=new AbortController(),discovery=openProviderModels('https://provider.test/v1/models',{credential:'key',signal:discoveryController.signal},dependencies);
+  discoveryController.abort(new Error('discovery stopped'));await assert.rejects(discovery,/discovery stopped/);
 });
 test('resolution rejects literals, mixed public/private answers and IPv6-only answers',async()=>{
   const resolver=answers=>async()=>answers;

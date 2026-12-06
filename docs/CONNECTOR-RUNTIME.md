@@ -1,0 +1,7 @@
+# Connector runtime preparation
+
+The current registry is an in-process catalog with JSON size limits, a concurrency ceiling and cooperative cancellation. `executeAuthorizedConnector` derives grants from the database for a verified actor. The separate manual MCP flow already has its own account grants, review and explicit execution confirmation. The registry does not currently expose an MCP execution adapter, and its timeout cannot stop code that ignores cancellation.
+
+Before enabling a general connector runtime, define a versioned manifest and lifecycle for trusted adapters; derive actor, grants and runtime from server-side authorization rather than request content; and isolate untrusted execution in a separately controlled process with enforceable CPU, memory, network and time budgets. Specify how cancellation, crashes, lease recovery, credential scoping and output-size limits behave across processes. Do not treat an in-process callback or its self-reported capabilities as a sandbox.
+
+MCP integration must preserve explicit user approval, show the untrusted tool description and arguments, revalidate grants and reviewed tool details, and label returned data as untrusted. Model-initiated execution requires a separate authorization and approval design; it is not enabled by this preparation. Add adversarial tests for grant revocation, cross-account isolation, schema changes, prompt injection, SSRF, process termination and resource exhaustion before exposing any runtime endpoint.
