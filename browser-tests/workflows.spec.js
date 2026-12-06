@@ -2,8 +2,9 @@ import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
-test('chat model refresh preserves drafts and requires a new choice when the selected model disappears',async({page},testInfo)=>{
-  await login(page,'browseruser',testInfo);
+test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
+  await login(page,'browseradmin',testInfo);
+  {
   const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
   await expect(selector).toHaveValue('test-model');
   await page.getByLabel('Message').fill('Draft kept during refresh');
@@ -21,10 +22,8 @@ test('chat model refresh preserves drafts and requires a new choice when the sel
   await page.route('**/api/models',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})}));
   await refresh.click();await expect(page.getByRole('alert')).toContainText('Could not refresh models');
   await expect(selector).toHaveValue('new-model');await expect(page.getByLabel('Message')).toHaveValue('Draft kept during refresh');
-});
-
-test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
-  await login(page,'browseradmin',testInfo);
+  await page.unroute('**/api/models');await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');await page.getByLabel('Message').clear();
+  }
   {
   await page.getByRole('button',{name:'Encrypted memories'}).click();
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
