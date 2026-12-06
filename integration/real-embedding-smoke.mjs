@@ -9,7 +9,7 @@ import {buildApp} from '../server/index.mjs';
 import {createLocalEngineProxy} from '../server/local-engine-proxy.mjs';
 import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
 import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
-import {documents,queries,noAnswerQueries,scoreRanks} from './fixtures/retrieval-evaluation.mjs';
+import {documents,queries,noAnswerQueries,scoreRanks,thresholdTradeoff} from './fixtures/retrieval-evaluation.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
 const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
@@ -28,7 +28,7 @@ try{
   const second=await request('search_query: Where do tomatoes grow?');assert.equal(second.statusCode,200,second.body);
   const a=first.json().embedding,b=second.json().embedding;
   assert.equal(a.length,768);assert.equal(b.length,768);assert.ok(a.every(Number.isFinite)&&b.every(Number.isFinite));assert.notDeepEqual(a,b);
-  const adapter={model:'fixture-nomic-v1',dimensions:768,embed:async(text,{purpose})=>{const result=await request(`${purpose==='document'?'search_document: ':'search_query: '}${text}`);assert.equal(result.statusCode,200,result.body);return result.json().embedding;}};
+  const vectors=new Map(),adapter={model:'fixture-nomic-v1',dimensions:768,embed:async(text,{purpose})=>{const result=await request(`${purpose==='document'?'search_document: ':'search_query: '}${text}`);assert.equal(result.statusCode,200,result.body);const embedding=result.json().embedding;vectors.set(`${purpose}:${text}`,embedding);return embedding;}};
   const index=await buildSemanticIndex({scope:admin.id,adapter,documents:[
     {id:'cat',text:'A kitten sleeps on the sofa.'},
     {id:'garden',text:'Tomatoes grow in the backyard garden.'},
@@ -51,6 +51,10 @@ try{
     }
   }finally{evaluation.dispose();}
   console.log('Synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(hybridRanks),keyword:scoreRanks(keywordRanks),noAnswer:{cases:noAnswerQueries.length,hybridWithResults:hybridNoAnswer,keywordWithResults:keywordNoAnswer}}));
+  function cosine(x,y){let dot=0,nx=0,ny=0;for(let i=0;i<x.length;i++){dot+=x[i]*y[i];nx+=x[i]*x[i];ny+=y[i]*y[i];}return dot/Math.sqrt(nx*ny);}
+  function top(text){const query=vectors.get(`query:${text}`);return documents.map(doc=>({id:doc.id,score:cosine(query,vectors.get(`document:${doc.text}`))})).sort((x,y)=>y.score-x.score)[0];}
+  const positive=queries.map(query=>{const best=top(query.text);return {score:best.score,correct:best.id===query.relevant};}),negative=noAnswerQueries.map(query=>top(query).score);
+  console.log('Synthetic semantic-only cutoff diagnostic:',JSON.stringify(thresholdTradeoff(positive,negative,[0.3,0.4,0.5,0.6,0.7,0.8])));
   assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
