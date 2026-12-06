@@ -42,7 +42,7 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     db.prepare('INSERT INTO mcp_leases VALUES(?,?)').run('active-mcp',now+60000);
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','name','https://secret.example','ciphertext');
     const response=await app.inject({method:'GET',url,headers:ah});assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
-    assert.deepEqual(response.json(),{stage:'pre-alpha',schema:20,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:1});
+    assert.deepEqual(response.json(),{stage:'pre-alpha',schema:21,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:1});
     assert.doesNotMatch(response.body,/fixture\.sock|secret\.example|ciphertext/);
   }finally{await app.close();}
 });

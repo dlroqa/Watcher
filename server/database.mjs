@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=20;
+export const CURRENT_SCHEMA_VERSION=21;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -49,6 +49,15 @@ export function openDatabase(path) {
   END;
   CREATE TABLE IF NOT EXISTS local_inference_leases(id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
+  CREATE TRIGGER IF NOT EXISTS provider_security_option_insert AFTER INSERT ON provider_options BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_option_delete AFTER DELETE ON provider_options BEGIN
+    INSERT INTO provider_security_epochs VALUES(OLD.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_option_update AFTER UPDATE OF output_limit_parameter ON provider_options WHEN OLD.output_limit_parameter IS NOT NEW.output_limit_parameter BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS model_capabilities(model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,capability TEXT NOT NULL CHECK(capability IN ('chat','vision','tools','embeddings')),PRIMARY KEY(model_id,capability));
   CREATE TABLE IF NOT EXISTS model_security_epochs(model_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL DEFAULT 0);
@@ -135,6 +144,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(18);
   INSERT OR IGNORE INTO schema_migrations VALUES(19);
   INSERT OR IGNORE INTO schema_migrations VALUES(20);
+  INSERT OR IGNORE INTO schema_migrations VALUES(21);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
