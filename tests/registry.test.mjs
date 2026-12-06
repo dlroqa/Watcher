@@ -23,3 +23,27 @@ test('timeout signals adapter and does not release a still-running slot',async()
  finish('done');await new Promise(resolve=>setImmediate(resolve));
  const controller=new AbortController();controller.abort();await assert.rejects(r.execute('test',{}, {...context,signal:controller.signal}),/cancelled/);
 });
+
+
+test('retiring a connector cancels active work and keeps its slot until it settles',async()=>{
+ const r=new ConnectorRegistry({maxConcurrent:1,timeoutMs:5000});let release,started,signal;
+ const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+ r.register(manifest,{execute:async(_input,context)=>{signal=context.signal;started();await gate;return 'stale';}});
+ r.register({id:'other',version:1,environment:'browser'},{execute:async()=>42});
+ const context={actorId:'a',environment:'browser',grants:['test','other']};
+ const pending=r.execute('test',{},context);await ready;
+ assert.equal(r.retire('test'),true);assert.equal(r.retire('test'),true);assert.equal(r.retire('missing'),false);
+ await assert.rejects(pending,/cancelled or timed out/);assert.equal(signal.aborted,true);
+ assert.equal(r.list().find(item=>item.id==='test').available,false);
+ await assert.rejects(r.execute('test',{},context),/unavailable/);
+ await assert.rejects(r.execute('other',{},context),/concurrency limit/);
+ assert.throws(()=>r.register(manifest,{execute:async()=>1}),/Duplicate/);
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(await r.execute('other',{},context),42);
+});
+
+test('retiring before dispatch prevents an adapter from starting',async()=>{
+ const r=new ConnectorRegistry();let called=false;
+ r.register(manifest,{execute:async()=>{called=true;return 1;}});
+ const pending=r.execute('test',{}, {actorId:'a',environment:'browser',grants:['test']});
+ r.retire('test');await assert.rejects(pending,/cancelled or timed out/);await new Promise(resolve=>setImmediate(resolve));assert.equal(called,false);
+});
