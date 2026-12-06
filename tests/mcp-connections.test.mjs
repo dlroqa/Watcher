@@ -157,3 +157,28 @@ test('admin MCP checks discard responses after cross-instance authorization or c
     }
   }finally{await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('restored MCP connection configuration cannot authorize old discovery or tool work',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-mcp-config-epoch-')),path=join(dir,'db.sqlite');let target,onStarted,release,gate,calls=0;
+  const tool={name:'fixture',description:'',inputSchema:{type:'object'}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;if(message.method===target){onStarted();await gate;}return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'stale-result'}]}};},notify:async()=>{}});
+  const db=openDatabase(path),other=openDatabase(path),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('connection','Fixture','https://example.com/mcp');
+    db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},reviewHash=createHash('sha256').update(JSON.stringify(tool)).digest('hex');
+    for(const change of ['credential','endpoint'])for(const mode of ['discovery','before-call','during-call']){
+      target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});const before=calls;
+      const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
+      await started;other.exec('BEGIN IMMEDIATE');
+      if(change==='credential')other.exec("UPDATE mcp_connections SET credential_ciphertext='temporary' WHERE id='connection'; UPDATE mcp_connections SET credential_ciphertext=NULL WHERE id='connection';");
+      else other.exec("UPDATE mcp_connections SET endpoint='https://other.example/mcp' WHERE id='connection'; UPDATE mcp_connections SET endpoint='https://example.com/mcp' WHERE id='connection';");
+      other.exec('COMMIT');release();
+      const response=await pending;assert.notEqual(response.statusCode,200,`${change} ${mode}`);assert.doesNotMatch(response.body,/stale-result/);
+      assert.equal(calls-before,mode==='during-call'?1:0);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
+  }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
+});
