@@ -7,7 +7,7 @@ function vector(value,dimension){
   for(const n of value){if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e6)return null;norm+=n*n;}
   return norm>0&&Number.isFinite(norm)?Math.sqrt(norm):null;
 }
-function tokens(text){return [...new Set(text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu)||[])];}
+function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
 export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,signal}={}){

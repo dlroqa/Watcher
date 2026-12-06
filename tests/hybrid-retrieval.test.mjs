@@ -28,3 +28,17 @@ test('empty queries and cancellation do not produce results',()=>{
   const controller=new AbortController();controller.abort();
   assert.throws(()=>hybridRetrieve({documents,scope:'alice',query:'red',signal:controller.signal}),/cancelled/);
 });
+
+
+test('keyword retrieval matches canonical Unicode forms and keeps marks within words',()=>{
+  const documents=[
+    {id:'accent',scope:'alice',text:'Cafe\u0301 notes'},
+    {id:'hindi',scope:'alice',text:'किताब की जानकारी'},
+    {id:'plain',scope:'alice',text:'cafe notes'},
+    {id:'other',scope:'bob',text:'café'},
+  ];
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'CAFÉ'}).map(item=>item.id),['accent']);
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'किताब'}).map(item=>item.id),['hindi']);
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'cafe'}).map(item=>item.id),['plain']);
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'\u0301'}),[]);
+});
