@@ -1,0 +1,31 @@
+// Synthetic, credential-free smoke test against an operator-bound local engine.
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+import {createLocalEngineProxy} from '../server/local-engine-proxy.mjs';
+
+const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
+const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
+try{
+  await proxy.listen();const db=openDatabase(':memory:');app=buildApp(db,{localInferenceSocket:socketPath,enableLocalEmbeddings:true});
+  const admin=await createUser(db,'fixture-admin','synthetic-password-long','admin');
+  const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+  const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Fixture'}});assert.equal(created.statusCode,201);
+  const id=created.json().provider.id;
+  assert.equal((await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}})).statusCode,200);
+  const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers,payload:{model:'watcher-embedding-fixture'}});assert.equal(registered.statusCode,201);
+  const model=registered.json().model.id;
+  assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/models/${model}/capabilities`,headers,payload:{declared:['embeddings']}})).statusCode,200);
+  const request=text=>app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model,text,confirm:true}});
+  const first=await request('search_document: A synthetic garden note about tomatoes.');assert.equal(first.statusCode,200,first.body);
+  const second=await request('search_query: Where do tomatoes grow?');assert.equal(second.statusCode,200,second.body);
+  const a=first.json().embedding,b=second.json().embedding;
+  assert.equal(a.length,768);assert.equal(b.length,768);assert.ok(a.every(Number.isFinite)&&b.every(Number.isFinite));assert.notDeepEqual(a,b);
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  console.log('Real local embedding transport and gateway smoke check passed.');
+}finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}

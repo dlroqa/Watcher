@@ -109,6 +109,34 @@ jobs:
       - name: Stop engine
         if: always()
         run: docker rm -f watcher-real-engine || true
+  local-embedding-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[local-embedding-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Download and verify embedding fixture model
+        run: |
+          mkdir -p "$RUNNER_TEMP/watcher-embedding"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/watcher-embedding/model.gguf" 'https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf'
+          echo 'd4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac  '"$RUNNER_TEMP/watcher-embedding/model.gguf" | sha256sum --check
+      - name: Start pinned embedding engine on loopback
+        run: |
+          docker run -d --name watcher-embedding-engine -p 127.0.0.1:17652:8080 -v "$RUNNER_TEMP/watcher-embedding:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-embedding-fixture --embeddings --pooling mean -c 512 -t 2
+          for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17652/v1/models >/dev/null; then exit 0; fi; sleep 1; done
+          docker logs watcher-embedding-engine
+          exit 1
+      - name: Exercise embedding through Watcher
+        env:
+          ENGINE_PORT: '17652'
+        run: node integration/real-embedding-smoke.mjs
+      - name: Stop embedding engine
+        if: always()
+        run: docker rm -f watcher-embedding-engine || true
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 15
