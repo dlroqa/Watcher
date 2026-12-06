@@ -557,7 +557,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/models',async(request,reply)=>{
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
-    return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id').all())};
+    return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) ORDER BY p.name,m.model_id').all(Number(!!localProvider)))};
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);

@@ -40,6 +40,12 @@ test('administrator registers an operator-bound local provider without credentia
 
 test('local provider registration requires operator configuration',async()=>{
   const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:''});
-  try{const admin=await createUser(db,'admin','admin-password-long','admin');const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Local'}})).statusCode,503);}
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin');const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Local'}})).statusCode,503);
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture');
+    assert.deepEqual((await app.inject({method:'GET',url:'/api/models',headers})).json().models,[]);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages:[{role:'user',content:'hello'}]}})).statusCode,503);
+  }
   finally{await app.close();}
 });
