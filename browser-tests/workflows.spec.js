@@ -61,6 +61,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download encrypted backup'}).click();
   const download=await downloadPromise,stream=await download.createReadStream();let backup='';for await(const chunk of stream)backup+=chunk;
   expect(backup).not.toContain('A private saved fact');
+  await page.evaluate(account=>{const channel=new BroadcastChannel('watcher-memory-vault-changes');channel.postMessage({type:'changed',account});channel.close();},account);
+  await expect(page.getByRole('alert')).toContainText('Memories changed in another tab');
+  await expect(page.getByRole('button',{name:'Download encrypted backup'})).toBeDisabled();
   await page.getByRole('button',{name:'Lock vault'}).click();
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
   await page.getByRole('button',{name:'Unlock vault'}).click();

@@ -69,23 +69,25 @@ export async function unlockMemoryVault(account,password){
   }catch(error){db.close();throw error;}
 }
 class MemoryVault{
-  #db;#account;#key;
-  constructor(db,account,key){this.#db=db;this.#account=account;this.#key=key;}
+  #db;#account;#key;#channel;
+  constructor(db,account,key){this.#db=db;this.#account=account;this.#key=key;this.#channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
-  lock(){this.#key=null;this.#db.close();}
+  onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};this.#channel?.addEventListener('message',handler);return ()=>this.#channel?.removeEventListener('message',handler);}
+  #notify(){this.#channel?.postMessage({type:'changed',account:this.#account});}
+  lock(){this.#key=null;this.#channel?.close();this.#channel=null;this.#db.close();}
   async put(id,value){
     identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
     let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
     const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
-    await writeMemory(this.#db,this.#account,id,encrypted);
+    await writeMemory(this.#db,this.#account,id,encrypted);this.#notify();
   }
   async get(id){
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
     if(!record)return null;
     try{const text=decoder.decode(await decrypt(key,this.#account,id,record));this.#unlocked();return JSON.parse(text);}catch{throw new Error('Memory could not be decrypted');}
   }
-  async delete(id){identifier(id);this.#unlocked();await write(this.#db,'records','delete',[this.#account,id]);}
+  async delete(id){identifier(id);this.#unlocked();await write(this.#db,'records','delete',[this.#account,id]);this.#notify();}
   async listIds(){
     this.#unlocked();return new Promise((resolve,reject)=>{const ids=[],tx=this.#db.transaction('records'),range=IDBKeyRange.bound([this.#account,''],[this.#account,[]],false,true),request=tx.objectStore('records').openKeyCursor(range);request.onsuccess=()=>{const cursor=request.result;if(cursor){ids.push(cursor.primaryKey[1]);cursor.continue();}else resolve(ids);};request.onerror=()=>reject(request.error);});
   }

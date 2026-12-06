@@ -24,6 +24,21 @@ test('encrypted memory stays local, unlocks by passphrase, and detects record su
   expect(result).toEqual({ids:['one'],value:{text:'secret memory phrase',embedding:[0.2,0.4]},plaintext:false,tampered:true,deleted:null,locked:true,wrong:true,remaining:['two']});
 });
 
+test('vault changes notify other instances of the same account',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple';
+    const first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password),other=await createMemoryVault('bob',password);let calls=0;
+    let received;const changed=new Promise(resolve=>{received=resolve;});first.onChange(()=>{calls++;received();});
+    await other.put('other',{text:'other account'});await new Promise(resolve=>setTimeout(resolve,100));const afterOther=calls;
+    await second.put('one',{text:'synthetic'});await changed;const afterSame=calls;
+    first.lock();second.lock();other.lock();return {afterOther,afterSame};
+  });
+  expect(result).toEqual({afterOther:0,afterSame:1});
+});
+
 test('concurrent vault writes respect the backup record limit',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
