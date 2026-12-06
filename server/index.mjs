@@ -3,8 +3,7 @@ import {openDatabase} from './database.mjs';
 import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream,openProviderModels} from './outbound.mjs';
-import {modelDiscoveryEndpoint} from './model-discovery.mjs';
-import {createOpenAIProvider} from './openai-provider.mjs';
+import {createOpenAIProvider,createLocalProvider,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {checkSyntheticStream} from './provider-check.mjs';
@@ -30,12 +29,6 @@ function cookies(header='') {
 function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
-}
-function providerDetails(name,endpoint){
-  if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
-  let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid endpoint');}
-  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
-  return {name:name.trim(),endpoint:url.href};
 }
 function mcpReview(tool){
   const description=typeof tool.description==='string'?tool.description:'';
@@ -65,9 +58,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
   const app=Fastify({logger:false,bodyLimit:1048576,trustProxy});
   const connectors=connectorRegistry;
-  const inferenceProvider=createOpenAIProvider(providerStream);
+  const inferenceProvider=createOpenAIProvider(providerStream,{discover:providerModels});
   const localTransport=localInferenceSocket?createLocalInferenceTransport({socketPath:localInferenceSocket}):null;
-  const localProvider=localTransport?createOpenAIProvider((_endpoint,{body,signal})=>localTransport({body,signal})):null;
+  const localProvider=localTransport?createLocalProvider(localTransport):null;
   let activeMcpChecks=0;
   const dummyHash=hashPassword(randomUUID());
   app.addHook('onRequest',async(request,reply)=>{
@@ -507,7 +500,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!provider.enabled||(provider.is_local&&!localTransport))return reply.code(503).send({error:'Provider is disabled or not configured'});
     let endpoint,credential;
     if(!provider.is_local){
-      try{endpoint=modelDiscoveryEndpoint(provider.endpoint);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
+      try{endpoint=inferenceProvider.discoveryEndpoint(provider.endpoint);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
       if(!endpoint)return reply.code(501).send({error:'Discovery is not supported for this endpoint; add models manually'});
       try{credential=decryptCredential(provider.credential_ciphertext,provider.id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
     }
@@ -517,7 +510,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
-      const models=provider.is_local?await localTransport.discover({signal:controller.signal}):await providerModels(endpoint,{credential,signal:controller.signal});
+      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,signal:controller.signal});
       const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
       const current=getProvider();
       if(!user||user.id!==request.adminUser.id||user.role!=='admin'||!current?.enabled||current.is_local!==provider.is_local||current.endpoint!==provider.endpoint||current.credential_ciphertext!==provider.credential_ciphertext)return reply.code(403).send({error:'Administrator or provider access changed'});
@@ -616,10 +609,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
     if(request.body?.type==='local-socket'){
-      const body=request.body;
-      if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['type','name'].includes(k))||typeof body.name!=='string'||!body.name.trim()||body.name.length>100)return reply.code(400).send({error:'Invalid local provider'});
+      let details;try{details=validateLocalDetails(request.body);}catch{return reply.code(400).send({error:'Invalid local provider'});}
       if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});
-      const id=randomUUID(),name=body.name.trim();
+      const id=randomUUID(),name=details.name;
       db.exec('BEGIN IMMEDIATE');
       try{db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,name,'local-socket','');db.prepare('INSERT INTO local_providers(provider_id) VALUES(?)').run(id);db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.create:${id}`,Date.now());db.exec('COMMIT');}
       catch(error){db.exec('ROLLBACK');throw error;}

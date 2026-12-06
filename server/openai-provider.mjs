@@ -1,15 +1,46 @@
-// Provider-specific formatting is separate from the outbound transport and
-// from gateway authorization, quota accounting, and response limits.
-export function createOpenAIProvider(transport){
+import {isIP} from 'node:net';
+import {modelDiscoveryEndpoint} from './model-discovery.mjs';
+
+export function validateProviderDetails(name,endpoint){
+  if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
+  let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid endpoint');}
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
+  return {name:name.trim(),endpoint:url.href};
+}
+export function validateLocalDetails(body){
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['type','name'].includes(k))||body.type!=='local-socket'||typeof body.name!=='string'||!body.name.trim()||body.name.length>100)throw new Error('Invalid local provider');
+  return {name:body.name.trim()};
+}
+
+// Adapters format protocol requests; the gateway owns authorization, model
+// registration, quota accounting, checks, and response limits.
+export function createOpenAIProvider(transport,{discover}={}){
   if(typeof transport!=='function')throw new TypeError('Provider transport required');
   return Object.freeze({
     type:'openai-compatible',
     capabilities:Object.freeze({streaming:'declared',modelDiscovery:'declared',healthCheck:'unsupported'}),
+    validateConfiguration:({name,endpoint})=>validateProviderDetails(name,endpoint),
+    discoveryEndpoint:modelDiscoveryEndpoint,
+    async discover({endpoint,credential,signal}){
+      const target=modelDiscoveryEndpoint(endpoint);
+      if(!target||typeof discover!=='function')throw new Error('Provider discovery is unsupported');
+      return discover(target,{credential,signal});
+    },
     async stream({endpoint,credential,model,messages,outputLimitParameter,maxOutputTokens,signal}){
       if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
       const body={model,messages,stream:true};
       if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
       return transport(endpoint,{credential,signal,body});
     }
+  });
+}
+
+export function createLocalProvider(transport){
+  if(typeof transport!=='function'||typeof transport.discover!=='function')throw new TypeError('Local transport required');
+  const formatted=createOpenAIProvider((_endpoint,{body,signal})=>transport({body,signal}));
+  return Object.freeze({
+    type:'local-socket',capabilities:formatted.capabilities,validateConfiguration:validateLocalDetails,
+    async discover({signal}){return transport.discover({signal});},
+    async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});}
   });
 }

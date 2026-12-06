@@ -10,6 +10,9 @@ export interface InferenceAdapter { stream(model: string, messages: readonly Mes
 // they are not evidence that an individual engine or model was tested.
 export type CapabilityStatus = 'declared' | 'verified' | 'unsupported';
 export interface ProviderCapabilities { streaming: CapabilityStatus; modelDiscovery: CapabilityStatus; healthCheck: CapabilityStatus; }
-export interface ProviderStreamRequest { endpoint: string; credential?: string; model: string; messages: readonly Message[]; outputLimitParameter: 'max_tokens' | 'max_completion_tokens' | 'none'; maxOutputTokens: number; signal: AbortSignal; }
-export interface InferenceProvider<Stream> { readonly type: string; readonly capabilities: Readonly<ProviderCapabilities>; stream(request: ProviderStreamRequest): Promise<Stream>; }
+export interface ProviderStreamRequest { endpoint?: string; credential?: string; model: string; messages: readonly Message[]; outputLimitParameter: 'max_tokens' | 'max_completion_tokens' | 'none'; maxOutputTokens: number; signal: AbortSignal; }
+export interface ProviderDiscoveryRequest { endpoint?: string; credential?: string; signal: AbortSignal; }
+// The trusted gateway owns registration, health-check policy, quotas and audit;
+// adapters validate protocol configuration and use their approved transport.
+export interface InferenceProvider<Stream,Configuration> { readonly type: string; readonly capabilities: Readonly<ProviderCapabilities>; validateConfiguration(configuration: Configuration): unknown; discover(request: ProviderDiscoveryRequest): Promise<readonly string[]>; stream(request: ProviderStreamRequest): Promise<Stream>; }
 export interface MemoryAdapter { recall(query: string, scope: string, tokenBudget: number, signal: AbortSignal): Promise<readonly string[]>; }
