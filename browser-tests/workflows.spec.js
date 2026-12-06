@@ -3,6 +3,7 @@ import {test,expect} from '@playwright/test';
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   await login(page,'browseradmin',testInfo);
+  {
   await page.getByRole('button',{name:'Encrypted memories'}).click();
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
   await page.getByLabel('Confirm passphrase for new vault').fill('correct horse battery staple');
@@ -21,6 +22,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByLabel('Message')).toHaveValue('Saved memory:\nA private saved fact');
   await page.getByLabel('Message').clear();
   await expect(page.getByText('Memory added to your draft. Review it before sending.')).toBeVisible();
+  }
   await page.getByLabel('Message').fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
