@@ -30,7 +30,8 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.route('**/api/usage',lowQuota);await page.getByRole('button',{name:'Build temporary index'}).click();
   await expect(page.getByRole('alert')).toContainText('Select fewer memories');expect(embeddingRequests).toBe(0);
   await page.unroute('**/api/usage',lowQuota);
-  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Build temporary index'}).click();
+  const declined=page.waitForEvent('dialog');await page.getByRole('button',{name:'Build temporary index'}).click();await (await declined).dismiss();
+  await expect(page.getByRole('button',{name:'Build temporary index'})).toBeEnabled();
   expect(embeddingRequests).toBe(0);
   let release,started;const gate=new Promise(resolve=>{release=resolve;}),received=new Promise(resolve=>{started=resolve;});
   const hold=async route=>{started();await gate;try{await route.abort();}catch{}};
