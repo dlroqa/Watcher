@@ -66,6 +66,49 @@ jobs:
           WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER: ${{ vars.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER }}
           WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
         run: node scripts/live-provider-smoke.mjs
+  local-engine-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[local-engine-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [llama, ollama]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Download and verify small synthetic test model
+        run: |
+          mkdir -p "$RUNNER_TEMP/watcher-model"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/watcher-model/model.gguf" 'https://huggingface.co/backpack-run/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf'
+          echo 'dd18a11b8634d1684448986b8c166f75319f52082d759654aaa8fe5bd2f057e3  '"$RUNNER_TEMP/watcher-model/model.gguf" | sha256sum --check
+          printf 'FROM /models/model.gguf\nPARAMETER num_ctx 512\n' > "$RUNNER_TEMP/watcher-model/Modelfile"
+      - name: Start pinned engine on loopback
+        env:
+          ENGINE_KIND: ${{ matrix.engine }}
+        run: |
+          if [ "$ENGINE_KIND" = llama ]; then
+            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:8080 -v "$RUNNER_TEMP/watcher-model:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-fixture -c 512 -t 2
+            echo 'ENGINE_MODEL=watcher-fixture' >> "$GITHUB_ENV"
+          else
+            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:11434 -v "$RUNNER_TEMP/watcher-model:/models:ro" ollama/ollama:0.40.21
+            for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17651/api/version >/dev/null; then break; fi; sleep 1; done
+            docker exec watcher-real-engine ollama create watcher-fixture -f /models/Modelfile
+            echo 'ENGINE_MODEL=watcher-fixture:latest' >> "$GITHUB_ENV"
+          fi
+          for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17651/v1/models >/dev/null; then exit 0; fi; sleep 1; done
+          docker logs watcher-real-engine
+          exit 1
+      - name: Exercise Watcher through the protected socket
+        env:
+          ENGINE_PORT: '17651'
+        run: node integration/real-engine-smoke.mjs
+      - name: Stop engine
+        if: always()
+        run: docker rm -f watcher-real-engine || true
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 15
