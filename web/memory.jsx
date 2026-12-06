@@ -9,7 +9,7 @@ export default function Memory({account,onBack,onUseMemory}){
   const results=useMemo(()=>{if(semantic?.query===query)return semantic.items;if(!query.trim())return items;if(items.length>5000)return [];const documents=items.filter(item=>item.text.length<=16000).map(item=>({...item,scope:account})),byId=new Map(items.map(item=>[item.id,item]));return hybridRetrieve({documents,scope:account,query,limit:100}).map(result=>byId.get(result.id));},[items,query,account,semantic]);
   useEffect(()=>{active.current=true;return()=>{active.current=false;operation.current?.abort();index.current?.dispose();vault.current?.lock();vault.current=null;};},[]);
   async function run(operation){setBusy(true);setError('');setNotice('');try{await operation();}catch(e){if(active.current){if(e.name==='AbortError')setNotice('Operation stopped. Requests already sent may have been processed and counted.');else setError(e.message||'Memory operation failed');}}finally{if(active.current)setBusy(false);}}
-  async function refresh(v){const ids=await v.listIds(),values=[];for(const id of ids){const value=await v.get(id);if(value&&typeof value.text==='string')values.push({id,text:value.text});}if(active.current){setItems(values);setSelectedIds(values.map(value=>value.id));}}
+  async function refresh(v){const ids=await v.listIds(),values=[];for(const id of ids){const value=await v.get(id);if(value&&typeof value.text==='string')values.push({id,text:value.text});}if(active.current){setItems(values);const existing=new Set(values.map(value=>value.id));setSelectedIds(current=>current.filter(id=>existing.has(id)));}}
   function open(create){return run(async()=>{if(create&&password!==confirmation)throw new Error('Passphrases do not match.');const v=await (create?createMemoryVault(account,password):unlockMemoryVault(account,password));if(!active.current){v.lock();return;}vault.current=v;try{await refresh(v);}catch(e){v.lock();vault.current=null;throw e;}setPassword('');setConfirmation('');setOpened(true);});}
   function clearIndex(){operation.current?.abort();index.current?.dispose();index.current=null;setIndexed(false);setSemantic(null);}
   function lock(){clearIndex();vault.current?.lock();vault.current=null;setItems([]);setSelectedIds([]);setText('');setQuery('');setOpened(false);setError('');setNotice('');}
@@ -25,7 +25,9 @@ export default function Memory({account,onBack,onUseMemory}){
       const usageResponse=await fetch('/api/usage');if(!usageResponse.ok)throw new Error('Could not check the remaining daily quota.');
       const usage=await usageResponse.json(),remaining=Math.max(0,usage.limit-usage.used);
       if(!Number.isInteger(remaining)||remaining<selected.length+1)throw new Error(`Select fewer memories: ${selected.length} indexing requests plus one search require ${selected.length+1} remaining requests; ${remaining} remain.`);
+      if(!await unchanged())throw new Error('Memories changed in another tab. Lock and unlock the vault to refresh.');
       if(!window.confirm(`Send ${selected.length} selected memories to the Watcher gateway and its configured local engine? Indexing uses ${selected.length} daily requests; one search uses another. ${remaining} requests remain now, but other activity can change this.`))return;
+      if(!await unchanged())throw new Error('Memories changed in another tab. Lock and unlock the vault to refresh.');
       clearIndex();const controller=new AbortController();operation.current=controller;setCancellable(true);
       try{
         const first=await requestEmbedding(model,documentPrefix+selected[0].text,controller.signal);let cached=first;
