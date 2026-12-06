@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {openDatabase} from '../server/database.mjs';
-import {createUser,issueSession} from '../server/auth.mjs';
+import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {acquireLocalLease,releaseLocalLease} from '../server/local-inference-leases.mjs';
 
@@ -38,6 +38,29 @@ test('administrator registers an operator-bound local provider without credentia
   }finally{await app.close();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 
+test('embedding API requires explicit opt-in, a declared local model, quota and active session',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-api-')),socket=join(dir,'engine.sock');let seen,onStarted,release,delayed=false;
+  const started=new Promise(resolve=>{onStarted=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};if(delayed){onStarted();await gate;}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{index:0,embedding:[0.2,0.8]}]}));});
+  engine.listen(socket);await once(engine,'listening');const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:socket,enableLocalEmbeddings:true});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture');
+    const token=issueSession(db,user.id),headers={cookie:`watcher_session=${token}`,'x-watcher-request':'1'},payload={model:'model',text:'synthetic note',confirm:true},call=(h=headers,p=payload)=>app.inject({method:'POST',url:'/api/memory/embeddings',headers:h,payload:p});
+    assert.equal((await call({})).statusCode,401);assert.equal((await call({cookie:headers.cookie})).statusCode,403);
+    assert.equal((await call(headers,{...payload,confirm:false})).statusCode,400);
+    assert.equal((await call()).statusCode,404);
+    db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('model');
+    const response=await call();assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{embedding:[0.2,0.8]});assert.equal(response.headers['cache-control'],'no-store');
+    assert.equal(seen.url,'/v1/embeddings');assert.equal(seen.authorization,undefined);assert.deepEqual(seen.body,{model:'fixture',input:'synthetic note'});
+    assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
+    const one=acquireLocalLease(db),two=acquireLocalLease(db);assert.equal((await call()).statusCode,429);releaseLocalLease(db,one);releaseLocalLease(db,two);
+    delayed=true;const pending=call();await started;revokeSession(db,token);release();assert.notEqual((await pending).statusCode,200);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+    assert.ok(admin);
+  }finally{release();await app.close();engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
+
 test('local provider registration requires operator configuration',async()=>{
   const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:''});
   try{
@@ -46,6 +69,7 @@ test('local provider registration requires operator configuration',async()=>{
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture');
     assert.deepEqual((await app.inject({method:'GET',url:'/api/models',headers})).json().models,[]);
     assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages:[{role:'user',content:'hello'}]}})).statusCode,503);
+    assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model:'model',text:'test',confirm:true}})).statusCode,503);
   }
   finally{await app.close();}
 });

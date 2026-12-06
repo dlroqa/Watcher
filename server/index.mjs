@@ -52,7 +52,7 @@ function watchMcpAccess(db,token,userId,connection,getConnection,controller){
   timer.unref();
   return ()=>clearInterval(timer);
 }
-export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,providerModels=openProviderModels,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||'',localInferenceSocket=process.env.WATCHER_LOCAL_INFERENCE_SOCKET||''}={}) {
+export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/watcher.sqlite'),{providerStream=openProviderStream,providerModels=openProviderModels,connectorRegistry=createConnectorCatalog(),mcpTransportFactory=createMcpTransport,passwordVerifier=verifyPassword,passwordHasher=hashPassword,trustedProxyIp=process.env.WATCHER_TRUSTED_PROXY_IP||'',localInferenceSocket=process.env.WATCHER_LOCAL_INFERENCE_SOCKET||'',enableLocalEmbeddings=process.env.WATCHER_ENABLE_LOCAL_EMBEDDINGS==='1'}={}) {
   const proxyFamily=isIP(trustedProxyIp);
   if(trustedProxyIp&&(!proxyFamily||trustedProxyIp==='0.0.0.0'||(proxyFamily===6&&new URL(`http://[${trustedProxyIp}]/`).hostname==='[::]')))throw new Error('WATCHER_TRUSTED_PROXY_IP must be a single concrete IP address');
   const trustProxy=trustedProxyIp?(address,hop)=>hop===0&&address===trustedProxyIp:false;
@@ -567,6 +567,29 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const limit=db.prepare('SELECT daily_request_limit FROM user_quotas WHERE user_id=?').get(user.id)?.daily_request_limit??getSetting('daily_request_limit',100);
     const resetsAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString();
     return {used,limit,resetsAt};
+  });
+  app.post('/api/memory/embeddings',async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['model','text','confirm'].includes(k))||body.confirm!==true||typeof body.model!=='string'||typeof body.text!=='string'||!body.text||body.text.length>16000)return reply.code(400).send({error:'Invalid embedding request'});
+    if(!enableLocalEmbeddings||!localTransport)return reply.code(503).send({error:'Local embeddings are not configured'});
+    const selection=()=>db.prepare("SELECT m.model_id,m.provider_id FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(body.model);
+    const selected=selection();if(!selected)return reply.code(404).send({error:'Embedding model unavailable'});
+    const day=new Date().toISOString().slice(0,10),usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
+    if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
+    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
+    const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
+    const authorized=()=>{const current=selection();return sessionUser(db,token)?.id===user.id&&current?.provider_id===selected.provider_id&&current?.model_id===selected.model_id;};
+    const timer=setInterval(()=>{try{if(authorized())return;}catch{}controller.abort();},1000);timer.unref();
+    try{
+      const embedding=await localTransport.embed({model:selected.model_id,input:body.text,signal:controller.signal});
+      if(!authorized()||controller.signal.aborted)return reply.code(403).send({error:'Session or model access changed'});
+      return {embedding};
+    }catch{return reply.code(502).send({error:'Local embedding request failed'});}
+    finally{clearInterval(timer);detach();releaseLocalLease(db,lease);}
   });
   app.post('/api/chat/completions',async(request,reply)=>{
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
