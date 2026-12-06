@@ -23,9 +23,14 @@ try{
   const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers,payload:{model:'watcher-embedding-fixture'}});assert.equal(registered.statusCode,201);
   const model=registered.json().model.id;
   assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/models/${model}/capabilities`,headers,payload:{declared:['embeddings']}})).statusCode,200);
-  const request=text=>app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model,text,confirm:true}});
+  const listing=await app.inject({method:'GET',url:'/api/memory/embedding-models',headers});assert.equal(listing.statusCode,200);
+  const epoch=listing.json().models.find(entry=>entry.id===model)?.epoch;assert.ok(Number.isSafeInteger(epoch));
+  const request=(text,expectedEpoch=epoch)=>app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model,text,confirm:true,expectedEpoch}});
+  assert.equal((await request('synthetic stale request',epoch+1)).statusCode,409);
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id),undefined);
   const first=await request('search_document: A synthetic garden note about tomatoes.');assert.equal(first.statusCode,200,first.body);
   const second=await request('search_query: Where do tomatoes grow?');assert.equal(second.statusCode,200,second.body);
+  assert.equal(first.json().epoch,epoch);assert.equal(second.json().epoch,epoch);
   const a=first.json().embedding,b=second.json().embedding;
   assert.equal(a.length,768);assert.equal(b.length,768);assert.ok(a.every(Number.isFinite)&&b.every(Number.isFinite));assert.notDeepEqual(a,b);
   const vectors=new Map(),adapter={model:'fixture-nomic-v1',dimensions:768,embed:async(text,{purpose})=>{const result=await request(`${purpose==='document'?'search_document: ':'search_query: '}${text}`);assert.equal(result.statusCode,200,result.body);const embedding=result.json().embedding;vectors.set(`${purpose}:${text}`,embedding);return embedding;}};
