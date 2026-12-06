@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=14;
+export const CURRENT_SCHEMA_VERSION=15;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -31,6 +31,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS model_capabilities(model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,capability TEXT NOT NULL CHECK(capability IN ('chat','vision','tools','embeddings')),PRIMARY KEY(model_id,capability));
+  CREATE TABLE IF NOT EXISTS model_checks(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,config_hash TEXT NOT NULL,checked_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS user_quotas(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, daily_request_limit INTEGER NOT NULL CHECK(daily_request_limit BETWEEN 1 AND 10000));
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -57,6 +58,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(12);
   INSERT OR IGNORE INTO schema_migrations VALUES(13);
   INSERT OR IGNORE INTO schema_migrations VALUES(14);
+  INSERT OR IGNORE INTO schema_migrations VALUES(15);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

@@ -7,6 +7,7 @@ import {modelDiscoveryEndpoint} from './model-discovery.mjs';
 import {createOpenAIProvider} from './openai-provider.mjs';
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
+import {checkSyntheticStream} from './provider-check.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -412,7 +413,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
   const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
-  const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]]));for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:[]}}));};
+  const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id WHERE m.id=?").get(id);
+  const checkFingerprint=config=>createHash('sha256').update(JSON.stringify([config.provider_id,config.model_id,config.endpoint,config.credential_ciphertext,config.is_local,config.output_limit_parameter,config.is_local?localInferenceSocket:''])).digest('hex');
+  const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]])),checks=new Map();for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);for(const item of db.prepare('SELECT model_id,config_hash,checked_at FROM model_checks').all()){if(byModel.has(item.model_id)){const config=checkConfiguration(item.model_id);if(config?.model_enabled&&config.provider_enabled&&item.config_hash===checkFingerprint(config))checks.set(item.model_id,item.checked_at);}}return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:checks.has(row.id)?['streaming_chat']:[],checkedAt:checks.get(row.id)??null}}));};
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
   app.put('/api/admin/settings',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
@@ -469,6 +472,32 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.capabilities:${request.params.modelId}`,Date.now());
       db.exec('COMMIT');return {capabilities:{declared:[...body.declared].sort(),verified:[]}};
     }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.post('/api/admin/providers/:id/models/:modelId/check',{preHandler:admin},async(request,reply)=>{
+    if(!request.body||typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length!==1||request.body.confirm!==true)return reply.code(400).send({error:'Confirmation is required'});
+    const config=checkConfiguration(request.params.modelId),token=cookies(request.headers.cookie)[sessionCookie];
+    if(!config||config.provider_id!==request.params.id)return reply.code(404).send({error:'Model not found'});
+    if(!config.model_enabled||!config.provider_enabled||(config.is_local&&!localProvider))return reply.code(503).send({error:'Model or provider is disabled or unavailable'});
+    if(config.output_limit_parameter==='none')return reply.code(400).send({error:'Configure an output limit before testing this provider'});
+    let credential;if(!config.is_local)try{credential=decryptCredential(config.credential_ciphertext,config.provider_id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
+    const retry=consumeAuthAttempt(db,'provider-model-check',request.adminUser.id);
+    if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many model checks; try again later'});
+    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
+    const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller),deadline=setTimeout(()=>controller.abort(),15000),fingerprint=checkFingerprint(config);
+    const stillAuthorized=()=>{const user=sessionUser(db,token),current=checkConfiguration(config.id);return !!user&&user.id===request.adminUser.id&&user.role==='admin'&&!!current&&!!current.model_enabled&&!!current.provider_enabled&&checkFingerprint(current)===fingerprint;};
+    const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
+    try{
+      const day=new Date().toISOString().slice(0,10);
+      const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(request.adminUser.id,day);
+      if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}`,Date.now());
+      const stream=await (config.is_local?localProvider:inferenceProvider).stream({endpoint:config.endpoint,credential,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
+      await checkSyntheticStream(stream,controller.signal);
+      if(!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
+      const checkedAt=Date.now();db.prepare('INSERT INTO model_checks(model_id,config_hash,checked_at) VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET config_hash=excluded.config_hash,checked_at=excluded.checked_at').run(config.id,fingerprint,checkedAt);
+      return {status:'ok',capability:'streaming_chat',checkedAt};
+    }catch{return reply.code(502).send({error:'Model check failed; review provider settings and try again'});}
+    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});

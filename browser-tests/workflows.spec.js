@@ -181,6 +181,12 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Output limit field for Test provider').selectOption('max_completion_tokens');
   await expect(page.getByText('Provider output field updated.')).toBeVisible();
   await expect(page.getByLabel('Output limit field for Test provider')).toHaveValue('max_completion_tokens');
+  const cloudCard=page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})});
+  page.once('dialog',dialog=>dialog.accept());
+  await cloudCard.getByRole('button',{name:'Test model'}).click();
+  await expect(page.getByText('Model streaming check passed.')).toBeVisible();
+  await cloudCard.getByText('Declared capabilities for test-model').click();
+  await expect(cloudCard.getByText(/Streaming chat passed a synthetic check/)).toBeVisible();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Disable model'}).click();
   await expect(page.getByText('Model disabled.')).toBeVisible();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Enable model'}).click();
