@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {request} from 'node:http';
 import {PassThrough} from 'node:stream';
+import {Readable} from 'node:stream';
 import {randomBytes,createHash} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
@@ -36,6 +37,22 @@ test('disconnecting a streaming client cancels the provider request',async()=>{
     await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Provider was not cancelled')),3000))]);
     assert.equal(upstream.destroyed,true);
   } finally {app.server.closeAllConnections();await app.close();delete process.env.WATCHER_SECRET_KEY;}
+});
+
+test('a chat request does not release a response after a fast model or provider disable and restore',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');let onStarted,release,gate;
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>{onStarted();await gate;return Readable.from(['data: {"choices":[{"delta":{"content":"stale"}}]}\n\ndata: [DONE]\n\n']);}});
+  try{
+    const user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Provider','https://example.com/chat',encryptCredential('key','provider'));
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','example');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    for(const mutation of ["UPDATE models SET enabled=0 WHERE id='model'; UPDATE models SET enabled=1 WHERE id='model';","UPDATE providers SET enabled=0 WHERE id='provider'; UPDATE providers SET enabled=1 WHERE id='provider';"]){
+      const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});
+      const pending=app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages:[{role:'user',content:'synthetic'}]}});await started;db.exec(mutation);release();
+      const response=await pending;assert.notEqual(response.statusCode,200);assert.doesNotMatch(response.body,/stale/);
+    }
+  }finally{release?.();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
 
 test('disconnecting an MCP client cancels the outbound request and releases its slot',async()=>{

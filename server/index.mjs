@@ -414,7 +414,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
   const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
-  const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id WHERE m.id=?").get(id);
+  const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=?").get(id);
   const checkFingerprint=config=>createHash('sha256').update(JSON.stringify([config.provider_id,config.model_id,config.endpoint,config.credential_ciphertext,config.is_local,config.output_limit_parameter,config.is_local?localInferenceSocket:''])).digest('hex');
   const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]])),checks=new Map();for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);for(const item of db.prepare('SELECT model_id,config_hash,checked_at FROM model_checks').all()){if(byModel.has(item.model_id)){const config=checkConfiguration(item.model_id);if(config?.model_enabled&&config.provider_enabled&&item.config_hash===checkFingerprint(config))checks.set(item.model_id,item.checked_at);}}return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:checks.has(row.id)?['streaming_chat']:[],checkedAt:checks.get(row.id)??null}}));};
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
@@ -485,7 +485,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many model checks; try again later'});
     const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
     const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller),deadline=setTimeout(()=>controller.abort(),15000),fingerprint=checkFingerprint(config);
-    const stillAuthorized=()=>{const user=sessionUser(db,token),current=checkConfiguration(config.id);return !!user&&user.id===request.adminUser.id&&user.role==='admin'&&!!current&&!!current.model_enabled&&!!current.provider_enabled&&checkFingerprint(current)===fingerprint;};
+    const stillAuthorized=()=>{const user=sessionUser(db,token),current=checkConfiguration(config.id);return !!user&&user.id===request.adminUser.id&&user.role==='admin'&&!!current&&!!current.model_enabled&&!!current.provider_enabled&&current.epoch===config.epoch&&checkFingerprint(current)===fingerprint;};
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       const day=new Date().toISOString().slice(0,10);
@@ -636,7 +636,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
+    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
@@ -653,8 +653,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const checkSession=()=>{
       let active=false;
       try{
-        const current=db.prepare('SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
-        active=sessionUser(db,token)?.id===user.id&&!!current&&current.endpoint===selected.endpoint&&current.credential_ciphertext===selected.credential_ciphertext&&current.is_local===selected.is_local;
+        const current=db.prepare('SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
+        active=sessionUser(db,token)?.id===user.id&&!!current&&current.endpoint===selected.endpoint&&current.credential_ciphertext===selected.credential_ciphertext&&current.is_local===selected.is_local&&current.epoch===selected.epoch;
       }catch{}
       if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session or provider access changed'));}
     };
