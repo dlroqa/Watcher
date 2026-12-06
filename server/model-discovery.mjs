@@ -1,11 +1,14 @@
 import {ProviderError} from './provider-errors.mjs';
 
+// Preserve provider-specific syntax while excluding empty or control-bearing IDs.
+export function validModelId(value){return typeof value==='string'&&value.length<=200&&!!value.trim()&&!/[\x00-\x1f\x7f-\x9f]/.test(value);}
+
 // Model lists are untrusted metadata. They never register or enable a model.
 export function parseModelList(text){
   let result;try{result=JSON.parse(text);}catch{throw new ProviderError('invalid_response');}
   if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new ProviderError('invalid_response');
   const names=new Set();
-  for(const item of result.data){if(!item||typeof item.id!=='string'||!item.id.trim()||item.id.length>200||item.id!==item.id.trim())throw new ProviderError('invalid_response');names.add(item.id);if(names.size>100)throw new ProviderError('invalid_response');}
+  for(const item of result.data){if(!item||!validModelId(item.id)||item.id!==item.id.trim())throw new ProviderError('invalid_response');names.add(item.id);if(names.size>100)throw new ProviderError('invalid_response');}
   return [...names];
 }
 

@@ -91,3 +91,18 @@ test('provider discovery aborts when its administrator session is revoked', {tim
     assert.notEqual(response.statusCode,200);assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
+
+
+test('manual model registration rejects control characters while preserving provider ID syntax',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,0)').run('provider','Fixture','https://example.com/v1/chat/completions','fixture');
+    const url='/api/admin/providers/provider/models';
+    for(const model of ['model\nname','\tmodel','model\u0000name','model\u0085name'])assert.equal((await app.inject({method:'POST',url,headers,payload:{model}})).statusCode,400);
+    for(const model of ['org/model:2026','model with spaces','模型-v1.2']){
+      const response=await app.inject({method:'POST',url,headers,payload:{model:` ${model} `}});assert.equal(response.statusCode,201);assert.equal(response.json().model.model_id,model);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM models').get().n,3);
+  }finally{await app.close();}
+});

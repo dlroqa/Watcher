@@ -7,6 +7,7 @@ import {createOpenAIProvider,createLocalProvider,validateProviderDetails as prov
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
+import {validModelId} from './model-discovery.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog,revokeConnectorGrant,revokeAllConnectorGrants} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -542,7 +543,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
-    if(typeof model!=='string'||!model.trim()||model.length>200) return reply.code(400).send({error:'Invalid model'});
+    if(!validModelId(model)) return reply.code(400).send({error:'Invalid model ID; use 1–200 characters without control characters'});
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     const id=randomUUID();
     db.exec('BEGIN IMMEDIATE');

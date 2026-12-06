@@ -61,3 +61,10 @@ test('malformed model lists produce sanitized adapter errors',async()=>{
  await assert.rejects(adapter.discover({endpoint:'https://example.com/v1/chat/completions',signal:new AbortController().signal}),error=>error.code==='invalid_response'&&!error.message.includes('private-key'));
  for(const body of ['{}','{"data":[{"id":""}]}','{"data":false}'])assert.throws(()=>parseModelList(body),error=>error.code==='invalid_response');
 });
+
+
+test('discovery accepts provider-specific IDs and rejects control characters',()=>{
+  const names=['org/model:2026','model with spaces','模型-v1.2'];
+  assert.deepEqual(parseModelList(JSON.stringify({data:names.map(id=>({id}))})),names);
+  for(const id of ['model\nname','model\u0000name','model\u0085name'])assert.throws(()=>parseModelList(JSON.stringify({data:[{id}]})),error=>error.code==='invalid_response');
+});
