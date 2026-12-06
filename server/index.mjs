@@ -565,8 +565,12 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     reply.raw.once('close',cancel);
     let upstream,bounded;
     const checkSession=()=>{
-      let active=false;try{active=sessionUser(db,token)?.id===user.id;}catch{}
-      if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session revoked'));}
+      let active=false;
+      try{
+        const current=db.prepare('SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
+        active=sessionUser(db,token)?.id===user.id&&!!current&&current.endpoint===selected.endpoint&&current.credential_ciphertext===selected.credential_ciphertext&&current.is_local===selected.is_local;
+      }catch{}
+      if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session or provider access changed'));}
     };
     const timer=setInterval(checkSession,1000);timer.unref();
     let cleaned=false;

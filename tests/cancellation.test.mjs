@@ -120,3 +120,29 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
     }finally{app.server.closeAllConnections();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
   }
 });
+
+test('disabling a model or provider or replacing its credential stops an active chat', {timeout:30000}, async()=>{
+  for(const mode of ['model','provider','credential']){
+    const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+    const db=openDatabase(':memory:');let upstream,onAbort;
+    const aborted=new Promise(resolve=>{onAbort=resolve;});
+    const app=buildApp(db,{providerStream:async(_endpoint,{signal})=>{
+      upstream=new PassThrough();signal.addEventListener('abort',()=>{upstream.destroy();onAbort();},{once:true});
+      setImmediate(()=>upstream.write('data: partial\n\n'));return upstream;
+    }});
+    try{
+      const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+      const session=issueSession(db,user.id),adminSession=issueSession(db,admin.id);
+      db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Provider','https://example.com/chat',encryptCredential('key','provider'));
+      db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','example');
+      await app.listen({host:'127.0.0.1',port:0});
+      const response=await fetch(`http://127.0.0.1:${app.server.address().port}/api/chat/completions`,{method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1'},body:JSON.stringify({model:'model',messages:[{role:'user',content:'hello'}]})});
+      assert.equal(response.status,200);const reader=response.body.getReader();await reader.read();
+      const headers={cookie:`watcher_session=${adminSession}`,'x-watcher-request':'1'};
+      const action=mode==='credential'?{method:'PUT',url:'/api/admin/providers/provider/credential',headers,payload:{credential:'new-key'}}:{method:'PATCH',url:mode==='model'?'/api/admin/providers/provider/models/model':'/api/admin/providers/provider',headers,payload:{enabled:false}};
+      assert.ok([200,204].includes((await app.inject(action)).statusCode));
+      await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error(`${mode} did not stop the chat`)),4000))]);
+      assert.equal(upstream.destroyed,true);await reader.cancel().catch(()=>{});
+    }finally{app.server.closeAllConnections();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+  }
+});
