@@ -95,7 +95,7 @@ test('MCP grant epoch migration rolls back and can be retried',()=>{
 test('MCP connection epoch migration rolls back and can be retried',()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-mcp-connection-migrate-')),path=join(dir,'watcher.sqlite');
   try{
-    const db=openDatabase(path);db.exec("INSERT INTO settings VALUES('connection-epoch-marker','preserved'); DROP TABLE mcp_connection_epochs; DELETE FROM schema_migrations WHERE version>=19; CREATE TRIGGER fail_connection_epoch BEFORE INSERT ON schema_migrations WHEN NEW.version=19 BEGIN SELECT RAISE(ABORT,'connection epoch migration failure'); END;");db.close();
+    const db=openDatabase(path);db.exec("INSERT INTO settings VALUES('connection-epoch-marker','preserved'); DROP TABLE mcp_connection_epochs; DROP TABLE admin_role_epochs; DELETE FROM schema_migrations WHERE version>=19; CREATE TRIGGER fail_connection_epoch BEFORE INSERT ON schema_migrations WHEN NEW.version=19 BEGIN SELECT RAISE(ABORT,'connection epoch migration failure'); END;");db.close();
     assert.throws(()=>openDatabase(path),/connection epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_connection_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='connection-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_connection_epoch');}finally{raw.close();}

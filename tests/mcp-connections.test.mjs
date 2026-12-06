@@ -155,5 +155,5 @@ test('admin MCP checks discard responses after cross-instance authorization or c
       assert.equal(response.statusCode,403,change);assert.equal(response.body.includes('private_fixture'),false,change);
       assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0,change);
     }
-  }finally{await app.close();other.close();db.close();rmSync(dir,{recursive:true,force:true});}
+  }finally{await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
 });

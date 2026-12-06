@@ -279,7 +279,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id WHERE c.id=?').get(request.params.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection not found'});
-    const getAdminEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM auth_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch;
+    const getAdminEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM admin_role_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch;
     const adminEpoch=getAdminEpoch();
     const stillAuthorized=()=>{const user=sessionUser(db,token),current=getConnection();return user?.id===request.adminUser.id&&user.role==='admin'&&getAdminEpoch()===adminEpoch&&current?.epoch===connection.epoch;};
     if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP checks in progress'});
