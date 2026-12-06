@@ -132,8 +132,13 @@ test('chat streams, persists locally, exports and stays separated by account',as
   }else await page.screenshot({path:testInfo.outputPath('chat.png'),fullPage:true});
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await expect(page.getByLabel('Daily usage')).toContainText('requests today');
-  await page.reload();
+  const unavailableModels=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})});
+  await page.route('**/api/models',unavailableModels);await page.reload();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Could not load models');
+  await expect(page.getByLabel('Model',{exact:true})).toHaveValue('');
+  await page.unroute('**/api/models',unavailableModels);await page.getByRole('button',{name:'Refresh models'}).click();
+  await page.getByLabel('Model',{exact:true}).selectOption('test-model');
   const downloadPromise=page.waitForEvent('download');
   await page.getByRole('button',{name:'Export conversations'}).click();
   const download=await downloadPromise;expect(download.suggestedFilename()).toBe('watcher-conversations.json');
