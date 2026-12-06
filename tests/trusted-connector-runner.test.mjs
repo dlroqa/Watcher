@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {mkdtempSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {TrustedConnectorRunner} from '../server/trusted-connector-runner.mjs';
 import {ConnectorRegistry} from '../packages/core/registry.mjs';
 import {openDatabase} from '../server/database.mjs';
@@ -48,4 +51,17 @@ test('server authorization is checked before an allowlisted worker runs',async()
     db.prepare('UPDATE users SET suspended=1 WHERE id=?').run(user.id);
     await assert.rejects(executeAuthorizedConnector(db,registry,user.id,'fixture',{}),/denied/);
   }finally{db.close();}
+});
+
+test('timeout terminates descendants that remain in the worker process group',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-worker-group-')),ready=join(dir,'ready'),marker=join(dir,'marker');
+  const r=runner({timeoutMs:1000});
+  try{
+    const pending=r.execute('fixture',{mode:'descendant',ready,marker});
+    for(let i=0;i<40&&!existsSync(ready);i++)await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(existsSync(ready),true,'fixture did not create a descendant');
+    await assert.rejects(pending,/timed out/);
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    assert.equal(existsSync(marker),false,'descendant survived the timeout');
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
