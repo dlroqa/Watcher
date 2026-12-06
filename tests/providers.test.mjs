@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {openDatabase} from '../server/database.mjs';
-import {createUser,issueSession} from '../server/auth.mjs';
+import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {encryptCredential,decryptCredential} from '../server/secrets.mjs';
 import {buildApp} from '../server/index.mjs';
 
@@ -47,4 +50,42 @@ test('provider configuration requires an admin and never returns credentials',as
     delete process.env.WATCHER_SECRET_KEY;
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload})).statusCode,503);
   } finally {delete process.env.WATCHER_SECRET_KEY; await app.close();}
+});
+
+
+test('provider discovery rejects restored authorization and configuration changes across instances',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  const dir=mkdtempSync(join(tmpdir(),'watcher-provider-discover-')),path=join(dir,'db.sqlite');let started,release,gate;
+  const providerModels=async(_endpoint,{signal})=>{started();await gate;return ['private-fixture'];};
+  const db=openDatabase(path),other=openDatabase(path),app=buildApp(db,{providerModels});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),cipher=encryptCredential('fixture-key','provider');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions',cipher);
+    for(const change of ['role','enabled','credential','endpoint']){
+      const token=issueSession(db,admin.id),headers={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
+      const ready=new Promise(resolve=>{started=resolve;});gate=new Promise(resolve=>{release=resolve;});
+      const pending=app.inject({method:'POST',url:'/api/admin/providers/provider/discover',headers,payload:{}});await ready;
+      other.exec('BEGIN IMMEDIATE');
+      if(change==='role'){other.prepare("UPDATE users SET role='user' WHERE id=?").run(admin.id);other.prepare("UPDATE users SET role='admin' WHERE id=?").run(admin.id);}
+      if(change==='enabled')other.exec("UPDATE providers SET enabled=0 WHERE id='provider'; UPDATE providers SET enabled=1 WHERE id='provider';");
+      if(change==='credential'){other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run('temporary','provider');other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(cipher,'provider');}
+      if(change==='endpoint')other.exec("UPDATE providers SET endpoint='https://other.example/v1/chat/completions' WHERE id='provider'; UPDATE providers SET endpoint='https://example.com/v1/chat/completions' WHERE id='provider';");
+      other.exec('COMMIT');release();const response=await pending;
+      assert.equal(response.statusCode,403,change);assert.doesNotMatch(response.body,/private-fixture/);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+test('provider discovery aborts when its administrator session is revoked', {timeout:5000},async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');let started;
+  const providerModels=async(_endpoint,{signal})=>{started();await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}));return [];};
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin');db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions',encryptCredential('fixture-key','provider'));
+    const token=issueSession(db,admin.id),ready=new Promise(resolve=>{started=resolve;});
+    const pending=app.inject({method:'POST',url:'/api/admin/providers/provider/discover',headers:{cookie:`watcher_session=${token}`,'x-watcher-request':'1'},payload:{}});
+    await ready;revokeSession(db,token);const response=await pending;
+    assert.notEqual(response.statusCode,200);assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });

@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=19;
+export const CURRENT_SCHEMA_VERSION=20;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -31,6 +31,22 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS local_providers(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS provider_security_epochs(provider_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL DEFAULT 0);
+  CREATE TRIGGER IF NOT EXISTS provider_security_insert AFTER INSERT ON providers BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_delete AFTER DELETE ON providers BEGIN
+    INSERT INTO provider_security_epochs VALUES(OLD.id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_update AFTER UPDATE OF enabled,endpoint,credential_ciphertext ON providers WHEN OLD.enabled IS NOT NEW.enabled OR OLD.endpoint IS NOT NEW.endpoint OR OLD.credential_ciphertext IS NOT NEW.credential_ciphertext BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_local_insert AFTER INSERT ON local_providers BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_local_delete AFTER DELETE ON local_providers BEGIN
+    INSERT INTO provider_security_epochs VALUES(OLD.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TABLE IF NOT EXISTS local_inference_leases(id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
@@ -118,6 +134,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(17);
   INSERT OR IGNORE INTO schema_migrations VALUES(18);
   INSERT OR IGNORE INTO schema_migrations VALUES(19);
+  INSERT OR IGNORE INTO schema_migrations VALUES(20);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

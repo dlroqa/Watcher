@@ -515,7 +515,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
-    const getProvider=()=>db.prepare('SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id WHERE p.id=?').get(request.params.id);
+    const getProvider=()=>db.prepare('SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?').get(request.params.id);
     const provider=getProvider();
     if(!provider)return reply.code(404).send({error:'Provider not found'});
     if(!provider.enabled||(provider.is_local&&!localTransport))return reply.code(503).send({error:'Provider is disabled or not configured'});
@@ -528,16 +528,17 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const retry=consumeAuthAttempt(db,'provider-model-discovery',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many discovery requests; try again later'});
     const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
-    const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
+    const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller),token=cookies(request.headers.cookie)[sessionCookie],deadline=setTimeout(()=>controller.abort(),15000);
+    const getRoleEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM admin_role_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch,roleEpoch=getRoleEpoch();
+    const stillAuthorized=()=>{const user=sessionUser(db,token),current=getProvider();return user?.id===request.adminUser.id&&user.role==='admin'&&getRoleEpoch()===roleEpoch&&current?.enabled&&current.epoch===provider.epoch;};
+    const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
       const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,signal:controller.signal});
-      const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
-      const current=getProvider();
-      if(!user||user.id!==request.adminUser.id||user.role!=='admin'||!current?.enabled||current.is_local!==provider.is_local||current.endpoint!==provider.endpoint||current.credential_ciphertext!==provider.credential_ciphertext)return reply.code(403).send({error:'Administrator or provider access changed'});
+      if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
       return {models};
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
-    finally{detach();releaseLocalLease(db,lease);}
+    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
