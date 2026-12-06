@@ -30,7 +30,7 @@ export async function openProviderModels(endpoint,{credential,signal,totalTimeou
     });
     if(controller.signal.aborted)throw controller.signal.reason;
     const response=await new Promise((resolve,reject)=>{
-      const req=httpsRequest(url,{method:'GET',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',authorization:`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+      const req=httpsRequest(url,{method:'GET',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',authorization:`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
       req.setTimeout(10000,()=>req.destroy(new Error('Discovery timed out')));req.on('error',reject);req.end();
     });
     if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Discovery unavailable');}
@@ -58,7 +58,7 @@ export async function openProviderStream(endpoint,{body,credential,signal,timeou
     const {url,address}=resolved;
     if(controller.signal.aborted)throw controller.signal.reason;
     return await new Promise((resolve,reject)=>{
-      const req=httpsRequest(url,{method:'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
+      const req=httpsRequest(url,{method:'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream','authorization':`Bearer ${credential}`},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
         response.once('close',cleanup);
         if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
         if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}

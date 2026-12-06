@@ -36,7 +36,7 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
       upstream=await new Promise((resolve,reject)=>{
         const headers=chat?{'content-type':'application/json','accept':'text/event-stream'}:{accept:'application/json'};
         if(privateTarget?.token)headers.authorization=`Bearer ${privateTarget.token}`;
-        const destination=privateTarget?{hostname:privateTarget.serverName,servername:privateTarget.serverName,ca:privateTarget.ca,family:4,autoSelectFamily:false,lookup:(_host,options,callback)=>{const address=dependencies.testAddress||privateTarget.address;return options.all?callback(null,[{address,family:4}]):callback(null,address,4);}}:{hostname:'127.0.0.1'};
+        const destination=privateTarget?{hostname:privateTarget.serverName,servername:privateTarget.serverName,ca:privateTarget.ca,rejectUnauthorized:true,family:4,autoSelectFamily:false,lookup:(_host,options,callback)=>{const address=dependencies.testAddress||privateTarget.address;return options.all?callback(null,[{address,family:4}]):callback(null,address,4);}}:{hostname:'127.0.0.1'};
         const outgoing=(privateTarget?httpsRequest:httpRequest)({...destination,port,path:req.url,method:req.method,agent:false,headers,signal:controller.signal},resolve);
         outgoing.on('error',reject);outgoing.end(chat?Buffer.concat(chunks):undefined);
       });

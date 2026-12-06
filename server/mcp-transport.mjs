@@ -26,7 +26,7 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       if(session)headers['mcp-session-id']=session;
       if(protocolVersion)headers['mcp-protocol-version']=protocolVersion;
       const response=await new Promise((resolve,reject)=>{
-        const req=httpsRequest(url,{method:terminate?'DELETE':'POST',agent:false,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+        const req=httpsRequest(url,{method:terminate?'DELETE':'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
         req.on('error',reject);req.end(terminate?undefined:body);
       });
       if(terminate){response.destroy();if((response.statusCode>=200&&response.statusCode<300)||response.statusCode===404||response.statusCode===405)return;throw new Error(`MCP server returned HTTP ${response.statusCode}`);}

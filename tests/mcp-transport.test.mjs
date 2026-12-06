@@ -44,6 +44,9 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
     assert.equal(seen.some(item=>item.url==='/target'),false);
     await assert.rejects(createMcpTransport(`https://mcp.test:${port}/large`,{maxResponseBytes:100},deps).request(message),/limit exceeded/);
     await assert.rejects(createMcpTransport(`https://other.test:${port}/mcp`,{},deps).request(message),/certificate|hostname|altname/i);
+    const prior=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+    try{await assert.rejects(createMcpTransport(`https://other.test:${port}/mcp`,{},deps).request(message),/certificate|hostname|altname/i);}
+    finally{if(prior===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=prior;}
     await assert.rejects(createMcpTransport(`https://mcp.test:${port}/slow`,{timeoutMs:50},deps).request(message),/abort|deadline/i);
   }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}rmSync(dir,{recursive:true,force:true});}
 });

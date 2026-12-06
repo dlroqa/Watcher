@@ -73,6 +73,11 @@ test('model discovery pins TLS, limits responses and never follows redirects',as
     await assert.rejects(openProviderModels(`https://provider.test:${port}/redirect`,{credential:'fixture-key'},deps));assert.equal(redirects,0);
     await assert.rejects(openProviderModels(`https://provider.test:${port}/large`,{credential:'fixture-key'},deps),/limit/);
     await assert.rejects(openProviderModels(`https://other.test:${port}/v1/models`,{credential:'fixture-key'},deps),/certificate|hostname|altname/i);
+    const prior=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+    try{
+      await assert.rejects(openProviderModels(`https://other.test:${port}/v1/models`,{credential:'fixture-key'},deps),/certificate|hostname|altname/i);
+      await assert.rejects(openProviderStream(`https://other.test:${port}/v1/chat/completions`,{body:{},credential:'fixture-key'},deps),/certificate|hostname|altname/i);
+    }finally{if(prior===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=prior;}
     await assert.rejects(openProviderModels('https://127.0.0.1/v1/models',{credential:'fixture-key'}));
   }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}rmSync(dir,{recursive:true,force:true});}
 });

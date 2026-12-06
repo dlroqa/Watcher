@@ -45,8 +45,9 @@ test('private engine rejects an untrusted TLS identity',async()=>{
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=engine.test','-addext','subjectAltName=DNS:engine.test'],{stdio:'ignore'});
   const ca=readFileSync(cert),engine=createHttpsServer({key:readFileSync(key),cert:ca},(_req,res)=>res.end());engine.listen(0,'127.0.0.1');await once(engine,'listening');
   const proxy=createLocalEngineProxy({socketPath:socket,port:engine.address().port,privateTarget:{address:'192.168.1.8',serverName:'wrong.test',ca}},{testAddress:'127.0.0.1'});
+  const prior=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
   try{await proxy.listen();await assert.rejects(createLocalInferenceTransport({socketPath:socket}).discover());}
-  finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+  finally{if(prior===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=prior;proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 
 test('socket proxy rejects engine redirects and oversized model lists',async()=>{
