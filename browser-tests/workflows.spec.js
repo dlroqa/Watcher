@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
 
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
@@ -42,6 +43,21 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Stop semantic operation'}).click();release();
   await expect(page.getByText('Operation stopped. Requests already sent may have been processed and counted.')).toBeVisible();
   await page.unroute('**/api/memory/embeddings',hold);embeddingRequests=0;sentTexts=[];
+  const vaultSource=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:vaultSource}));
+  let releaseOther,startedOther;const otherGate=new Promise(resolve=>{releaseOther=resolve;}),otherReceived=new Promise(resolve=>{startedOther=resolve;});
+  const holdOther=async route=>{startedOther();await otherGate;try{await route.abort();}catch{}};
+  await page.route('**/api/memory/embeddings',holdOther);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await otherReceived;
+  await page.evaluate(async()=>{const {unlockMemoryVault}=await import('/memory-vault-test-module.js');const user=(await (await fetch('/api/auth/me')).json()).user;const other=await unlockMemoryVault(user.id,'correct horse battery staple');await other.put('other-tab-test',{text:'synthetic other tab change'});await other.delete('other-tab-test');other.lock();});
+  await expect(page.getByRole('alert')).toContainText('Memories changed in another tab');
+  await expect(page.getByRole('button',{name:'Stop semantic operation'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Build temporary index'})).toBeDisabled();
+  releaseOther();await page.unroute('**/api/memory/embeddings',holdOther);await page.unroute('**/memory-vault-test-module.js');
+  await page.getByRole('button',{name:'Lock vault'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
+  await page.getByRole('button',{name:'Unlock vault'}).click();
+  await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();embeddingRequests=0;sentTexts=[];
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();
   await expect(page.getByText('Temporary semantic index ready.')).toBeVisible();expect(embeddingRequests).toBe(1);
   await page.getByLabel('Search saved memories').fill('meaning');
