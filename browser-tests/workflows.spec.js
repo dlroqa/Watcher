@@ -39,6 +39,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('No matching memories.')).toBeVisible();
   await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();expect(embeddingRequests).toBe(3);
+  await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
   expect(sentTexts.slice(0,2).every(text=>text.startsWith('search_document: '))).toBe(true);
   expect(sentTexts[2]).toBe('search_query: meaning');
   await page.getByLabel('Query prefix (optional)').fill('new prefix: ');

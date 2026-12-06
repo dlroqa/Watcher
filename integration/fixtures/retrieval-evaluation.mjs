@@ -17,6 +17,13 @@ export const queries=[
   {text:'tomatoes',relevant:'garden'},
   {text:'bicycle',relevant:'cycle'}
 ];
+// No document contains an answer to any of these synthetic queries.
+export const noAnswerQueries=[
+  'marine biology and coral reefs',
+  'learn to play classical piano',
+  'the annual financial report earnings',
+  'repairing a leaking kitchen faucet'
+];
 
 export function scoreRanks(ranks){
   if(!Array.isArray(ranks)||!ranks.length||ranks.some(rank=>!Number.isInteger(rank)||rank<0))throw new Error('Invalid evaluation ranks');

@@ -9,7 +9,7 @@ import {buildApp} from '../server/index.mjs';
 import {createLocalEngineProxy} from '../server/local-engine-proxy.mjs';
 import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
 import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
-import {documents,queries,scoreRanks} from './fixtures/retrieval-evaluation.mjs';
+import {documents,queries,noAnswerQueries,scoreRanks} from './fixtures/retrieval-evaluation.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
 const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
@@ -38,16 +38,20 @@ try{
     assert.equal((await index.search('feline resting indoors'))[0]?.id,'cat');
     assert.equal((await index.search('cultivating vegetables outdoors'))[0]?.id,'garden');
   }finally{index.dispose();}
-  const evaluation=await buildSemanticIndex({scope:admin.id,adapter,documents}),hybridRanks=[],keywordRanks=[];
+  const evaluation=await buildSemanticIndex({scope:admin.id,adapter,documents}),hybridRanks=[],keywordRanks=[];let hybridNoAnswer=0,keywordNoAnswer=0;
   try{
     for(const query of queries){
       const hybrid=await evaluation.search(query.text),keyword=hybridRetrieve({scope:admin.id,documents:documents.map(doc=>({...doc,scope:admin.id})),query:query.text});
       hybridRanks.push(hybrid.findIndex(result=>result.id===query.relevant)+1);
       keywordRanks.push(keyword.findIndex(result=>result.id===query.relevant)+1);
     }
+    for(const query of noAnswerQueries){
+      if((await evaluation.search(query)).length)hybridNoAnswer++;
+      if(hybridRetrieve({scope:admin.id,documents:documents.map(doc=>({...doc,scope:admin.id})),query}).length)keywordNoAnswer++;
+    }
   }finally{evaluation.dispose();}
-  console.log('Synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(hybridRanks),keyword:scoreRanks(keywordRanks)}));
-  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length);
+  console.log('Synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(hybridRanks),keyword:scoreRanks(keywordRanks),noAnswer:{cases:noAnswerQueries.length,hybridWithResults:hybridNoAnswer,keywordWithResults:keywordNoAnswer}}));
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
 }finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}
