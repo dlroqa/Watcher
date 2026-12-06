@@ -25,3 +25,25 @@ test('disposing or cancelling during embedding discards the pending result',asyn
   const controller=new AbortController(),task=buildSemanticIndex({scope:'a',documents:[{id:'x',text:'garden'}],signal:controller.signal,adapter:{...adapter,embed:async()=>{ready();await wait;return [1,0];}}});
   await running;controller.abort();unblock();await assert.rejects(task,/cancelled/);
 });
+
+
+test('disposing an index signals the in-flight query adapter to stop',async()=>{
+  let started,received;const ready=new Promise(resolve=>{started=resolve;});
+  const local={...adapter,embed:async(_text,{purpose,signal})=>{
+    if(purpose==='document')return [1,0];
+    received=signal;started();return await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('adapter stopped')),{once:true}));
+  }};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'x',text:'garden'}]});
+  const pending=index.search('garden');await ready;index.dispose();assert.equal(received.aborted,true);await assert.rejects(pending,/adapter stopped/);assert.equal(index.size,0);
+});
+
+test('search cancellation is forwarded and a subsequent search can run',async()=>{
+  let started,received;const ready=new Promise(resolve=>{started=resolve;});let calls=0;
+  const local={...adapter,embed:async(_text,{purpose,signal})=>{
+    if(purpose==='document'||++calls>1)return [1,0];
+    received=signal;started();return await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('adapter stopped')),{once:true}));
+  }};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'x',text:'garden'}]}),controller=new AbortController();
+  const pending=index.search('garden',{signal:controller.signal});await ready;controller.abort();assert.equal(received.aborted,true);await assert.rejects(pending,/adapter stopped/);
+  assert.equal((await index.search('garden'))[0].id,'x');index.dispose();
+});

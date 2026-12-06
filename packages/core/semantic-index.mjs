@@ -18,19 +18,21 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
   for(const doc of documents){if(!doc||typeof doc.id!=='string'||!doc.id||doc.id.length>256||ids.has(doc.id)||typeof doc.text!=='string'||!doc.text||doc.text.length>MAX_TEXT)throw new Error('Invalid semantic document');ids.add(doc.id);snapshot.push({id:doc.id,text:doc.text});}
   const indexed=[];
   for(const doc of snapshot){checkSignal(signal);const embedding=checkVector(await embed(doc.text,{purpose:'document',signal}),dimensions);checkSignal(signal);indexed.push({...doc,scope,embeddingModel:model,embedding});}
-  let disposed=false,busy=false;
+  let disposed=false,busy=false,activeSearch=null;
   return {
     get size(){return indexed.length;},
-    dispose(){disposed=true;indexed.length=0;},
+    dispose(){disposed=true;activeSearch?.abort();indexed.length=0;},
     async search(query,{limit=10,signal:searchSignal}={}){
       checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
       if(typeof query!=='string'||!query.trim()||query.length>MAX_QUERY)throw new Error('Invalid semantic query');
       if(busy)throw new Error('Semantic search already running');busy=true;
+      const controller=new AbortController(),cancel=()=>controller.abort();activeSearch=controller;
+      searchSignal?.addEventListener('abort',cancel,{once:true});
       try{
-        const embedding=checkVector(await embed(query,{purpose:'query',signal:searchSignal}),dimensions);
-        checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
-        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,signal:searchSignal});
-      }finally{busy=false;}
+        const embedding=checkVector(await embed(query,{purpose:'query',signal:controller.signal}),dimensions);
+        if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
+        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,signal:controller.signal});
+      }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}
     }
   };
 }
