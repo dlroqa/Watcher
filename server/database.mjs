@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=15;
+export const CURRENT_SCHEMA_VERSION=16;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -40,6 +40,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL, used_at INTEGER);
   CREATE TABLE IF NOT EXISTS invitation_revocations(invitation_id TEXT PRIMARY KEY REFERENCES invitations(id), revoked_by TEXT NOT NULL REFERENCES users(id), revoked_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS connector_grants(connector_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connector_id,user_id));
+  CREATE TABLE IF NOT EXISTS connector_grant_epochs(connector_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(connector_id,user_id));
   CREATE TABLE IF NOT EXISTS mcp_connections(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT);
   CREATE TABLE IF NOT EXISTS mcp_grants(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, granted_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, PRIMARY KEY(connection_id,user_id));
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
@@ -59,6 +60,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(13);
   INSERT OR IGNORE INTO schema_migrations VALUES(14);
   INSERT OR IGNORE INTO schema_migrations VALUES(15);
+  INSERT OR IGNORE INTO schema_migrations VALUES(16);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

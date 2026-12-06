@@ -8,7 +8,7 @@ import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
-import {createConnectorCatalog} from './connectors.mjs';
+import {createConnectorCatalog,revokeConnectorGrant,revokeAllConnectorGrants} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
 import {createMcpTransport} from './mcp-transport.mjs';
 import {validateMcpArguments} from './mcp-schema.mjs';
@@ -377,7 +377,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     try {
       if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(request.body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
       if(request.body.granted)db.prepare('INSERT OR IGNORE INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(connector.id,request.params.userId,request.adminUser.id,Date.now());
-      else db.prepare('DELETE FROM connector_grants WHERE connector_id=? AND user_id=?').run(connector.id,request.params.userId);
+      else revokeConnectorGrant(db,connector.id,request.params.userId);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`connector.${request.body.granted?'grant':'revoke'}:${connector.id}:${request.params.userId}`,Date.now());
       db.exec('COMMIT');return {granted:request.body.granted};
     } catch(error){db.exec('ROLLBACK');throw error;}
@@ -681,7 +681,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
       }
       db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
-      if(suspended){db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);db.prepare('DELETE FROM connector_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
+      if(suspended){db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);revokeAllConnectorGrants(db,user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
       db.exec('COMMIT');
       return {user:{id:user.id,username:user.username,role,suspended}};
