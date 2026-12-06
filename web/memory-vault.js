@@ -2,6 +2,8 @@
 // not authorize access to IndexedDB; the passphrase supplies the encryption key.
 const DATABASE='watcher-memory-vault',ITERATIONS=600000,MAX_RECORD=65536;
 const MAX_BACKUP=10*1024*1024,MAX_BACKUP_RECORDS=1000;
+// Leave space for base64 and escaped identifiers in the backup envelope.
+const MAX_VAULT_CIPHERTEXT=5*1024*1024;
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
 const aad=(account,id)=>encoder.encode(JSON.stringify(['watcher-memory-vault',1,account,id]));
 function identifier(value){if(typeof value!=='string'||!value||value.length>256)throw new Error('Invalid vault identifier');}
@@ -12,6 +14,12 @@ async function encrypt(key,account,id,value){const iv=crypto.getRandomValues(new
 async function decrypt(key,account,id,record){return crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(account,id)},key,record.ciphertext);}
 function get(db,store,key){return new Promise((resolve,reject)=>{const tx=db.transaction(store),request=tx.objectStore(store).get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 function write(db,store,method,value){return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store)[method](value);tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||new Error('Vault write failed'));});}
+function writeMemory(db,account,id,encrypted){return new Promise((resolve,reject)=>{
+  let count=0,total=encrypted.ciphertext.byteLength,limitExceeded=false;
+  const tx=db.transaction('records','readwrite'),store=tx.objectStore('records'),range=IDBKeyRange.bound([account,''],[account,[]],false,true),cursor=store.openCursor(range);
+  cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}c.continue();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){limitExceeded=true;tx.abort();return;}store.put({account,id,...encrypted});};
+  tx.oncomplete=resolve;tx.onabort=()=>reject(limitExceeded?new Error('Vault is full; delete memories before saving more.'):tx.error||new Error('Vault write failed'));
+});}
 function base64(bytes){const array=new Uint8Array(bytes);let binary='';for(let i=0;i<array.length;i++)binary+=String.fromCharCode(array[i]);return btoa(binary);}
 function bytes(text,max){if(typeof text!=='string'||text.length>Math.ceil(max/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text))throw new Error('Invalid vault backup');const binary=atob(text);if(binary.length>max)throw new Error('Invalid vault backup');return Uint8Array.from(binary,c=>c.charCodeAt(0));}
 function packed(record){return {iv:base64(record.iv),ciphertext:base64(record.ciphertext)};}
@@ -70,7 +78,7 @@ class MemoryVault{
     let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
     const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
-    await write(this.#db,'records','put',{account:this.#account,id,...encrypted});
+    await writeMemory(this.#db,this.#account,id,encrypted);
   }
   async get(id){
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
@@ -87,6 +95,6 @@ class MemoryVault{
     const payload=JSON.stringify({account:this.#account,version:vault.version,iterations:vault.iterations,salt:base64(vault.salt),verifier:packed(vault),records:records.map(record=>({id:record.id,...packed(record)}))});
     if(payload.length>MAX_BACKUP-1024)throw new Error('Vault backup limit exceeded');
     const digest=await crypto.subtle.digest('SHA-256',encoder.encode(payload)),seal=await encrypt(key,this.#account,'$backup',digest);this.#unlocked();
-    const backup=JSON.stringify({format:'watcher-memory-backup-v1',payload,seal:packed(seal)});if(backup.length>MAX_BACKUP)throw new Error('Vault backup limit exceeded');return backup;
+    const backup=JSON.stringify({format:'watcher-memory-backup-v1',payload,seal:packed(seal)});if(encoder.encode(backup).length>MAX_BACKUP)throw new Error('Vault backup limit exceeded');return backup;
   }
 }

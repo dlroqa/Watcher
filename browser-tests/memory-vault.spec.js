@@ -24,6 +24,28 @@ test('encrypted memory stays local, unlocks by passphrase, and detects record su
   expect(result).toEqual({ids:['one'],value:{text:'secret memory phrase',embedding:[0.2,0.4]},plaintext:false,tampered:true,deleted:null,locked:true,wrong:true,remaining:['two']});
 });
 
+test('concurrent vault writes respect the backup record limit',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const password='correct horse battery staple',first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password);
+    const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite'),store=tx.objectStore('records');for(let i=0;i<999;i++)store.add({account:'alice',id:`fixture-${i}`,iv:new Uint8Array(12),ciphertext:new Uint8Array(16)});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
+    const writes=await Promise.allSettled([first.put('first',{text:'one'}),second.put('second',{text:'two'})]);
+    const ids=await first.listIds(),winner=writes[0].status==='fulfilled'?'first':'second';
+    await first.put(winner,{text:'replacement'});const replacement=await second.get(winner);
+    const large=await createMemoryVault('bob',password),db2=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+    await new Promise((resolve,reject)=>{const tx=db2.transaction('records','readwrite');tx.objectStore('records').put({account:'bob',id:'large',iv:new Uint8Array(12),ciphertext:new Uint8Array(5*1024*1024)});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db2.close();
+    let sizeRejected=false;try{await large.put('new',{text:'exceeds limit'});}catch{sizeRejected=true;}
+    await large.delete('large');await large.put('new',{text:'after deletion'});const afterDeletion=await large.get('new');
+    first.lock();second.lock();large.lock();
+    return {statuses:writes.map(x=>x.status).sort(),count:ids.length,replacement,sizeRejected,afterDeletion};
+  });
+  expect(result).toEqual({statuses:['fulfilled','rejected'],count:1000,replacement:{text:'replacement'},sizeRejected:true,afterDeletion:{text:'after deletion'}});
+});
+
 test('encrypted backup restores atomically and rejects wrong passwords or tampering',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
