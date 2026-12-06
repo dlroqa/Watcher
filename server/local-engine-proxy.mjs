@@ -13,7 +13,7 @@ function isPrivateIPv4(address){
   const [a,b]=address.split('.').map(Number);
   return a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168);
 }
-export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,privateTarget},dependencies={}){
+export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,privateTarget,enableEmbeddings=false},dependencies={}){
   if(typeof socketPath!=='string'||!isAbsolute(socketPath)||socketPath.includes('\0')||!Number.isInteger(port)||port<1||port>65535||!Number.isInteger(timeoutMs)||timeoutMs<1)throw new Error('Invalid local proxy configuration');
   const directory=dirname(socketPath),parent=lstatSync(directory),uid=process.getuid?.();
   if(uid===undefined||!parent.isDirectory()||parent.uid!==uid||(parent.mode&0o077)!==0||realpathSync(directory)!==directory)throw new Error('Local proxy directory is not protected');
@@ -22,8 +22,8 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
     if(!isPrivateIPv4(address)||typeof serverName!=='string'||serverName.length>253||!serverName||isIP(serverName)||!/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(serverName)||(!Buffer.isBuffer(ca)&&typeof ca!=='string')||!ca.length||Buffer.byteLength(ca)>65536||(token!==undefined&&(typeof token!=='string'||!token||token.length>4096||/[\r\n]/.test(token))))throw new Error('Invalid private engine configuration');
   }
   const server=createServer(async(req,res)=>{
-    const discovery=req.method==='GET'&&req.url==='/v1/models',chat=req.method==='POST'&&req.url==='/v1/chat/completions';
-    if((!discovery&&!chat)||req.headers.authorization||req.headers.cookie){res.writeHead(403);res.end();return;}
+    const discovery=req.method==='GET'&&req.url==='/v1/models',chat=req.method==='POST'&&req.url==='/v1/chat/completions',embedding=enableEmbeddings===true&&req.method==='POST'&&req.url==='/v1/embeddings';
+    if((!discovery&&!chat&&!embedding)||req.headers.authorization||req.headers.cookie){res.writeHead(403);res.end();return;}
     const controller=new AbortController(),deadline=setTimeout(()=>{controller.abort();req.destroy();},timeoutMs);
     let upstream,bounded;
     const cancel=()=>{if(!res.writableFinished)controller.abort();};
@@ -34,15 +34,15 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
       for await(const chunk of req){size+=chunk.length;if(size>131072)throw new Error('Request limit');chunks.push(chunk);}
       if(controller.signal.aborted)throw new Error('Cancelled');
       upstream=await new Promise((resolve,reject)=>{
-        const headers=chat?{'content-type':'application/json','accept':'text/event-stream'}:{accept:'application/json'};
+        const headers=chat?{'content-type':'application/json','accept':'text/event-stream'}:embedding?{'content-type':'application/json',accept:'application/json'}:{accept:'application/json'};
         if(privateTarget?.token)headers.authorization=`Bearer ${privateTarget.token}`;
         const destination=privateTarget?{hostname:privateTarget.serverName,servername:privateTarget.serverName,ca:privateTarget.ca,rejectUnauthorized:true,family:4,autoSelectFamily:false,lookup:(_host,options,callback)=>{const address=dependencies.testAddress||privateTarget.address;return options.all?callback(null,[{address,family:4}]):callback(null,address,4);}}:{hostname:'127.0.0.1'};
         const outgoing=(privateTarget?httpsRequest:httpRequest)({...destination,port,path:req.url,method:req.method,agent:false,headers,signal:controller.signal},resolve);
-        outgoing.on('error',reject);outgoing.end(chat?Buffer.concat(chunks):undefined);
+        outgoing.on('error',reject);outgoing.end(chat||embedding?Buffer.concat(chunks):undefined);
       });
-      const contentType=upstream.headers['content-type']||'',valid=discovery?/^application\/json(?:\s*;|$)/i.test(contentType):/^text\/event-stream(?:\s*;|$)/i.test(contentType);
+      const contentType=upstream.headers['content-type']||'',valid=discovery||embedding?/^application\/json(?:\s*;|$)/i.test(contentType):/^text\/event-stream(?:\s*;|$)/i.test(contentType);
       if(upstream.statusCode<200||upstream.statusCode>=300||!valid){upstream.destroy();throw new Error('Engine unavailable');}
-      let bytes=0;const limit=discovery?262144:2097152;
+      let bytes=0;const limit=discovery||embedding?262144:2097152;
       bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>limit)done(new Error('Response limit'));else done(null,chunk);}});
       upstream.on('error',error=>bounded.destroy(error));bounded.on('error',()=>res.destroy());
       bounded.once('close',()=>{cleanup();controller.abort();upstream.destroy();});
@@ -59,6 +59,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
     if(!['loopback','private-https'].includes(mode))throw new Error('Invalid engine mode');
     let privateTarget;
     if(mode==='private-https')privateTarget={address:process.env.WATCHER_PRIVATE_ENGINE_IP,serverName:process.env.WATCHER_PRIVATE_ENGINE_TLS_NAME,ca:readFileSync(process.env.WATCHER_PRIVATE_ENGINE_CA_FILE),token:process.env.WATCHER_PRIVATE_ENGINE_TOKEN||undefined};
-    const proxy=createLocalEngineProxy({socketPath,port,privateTarget});await proxy.listen();console.log('Local inference proxy listening on its protected socket.');
+    const proxy=createLocalEngineProxy({socketPath,port,privateTarget,enableEmbeddings:process.env.WATCHER_ENABLE_LOCAL_EMBEDDINGS==='1'});await proxy.listen();console.log('Local inference proxy listening on its protected socket.');
   }catch(error){console.error(`Local inference proxy failed: ${error.message}`);process.exitCode=1;}
 }

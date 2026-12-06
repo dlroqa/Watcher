@@ -20,8 +20,22 @@ test('socket proxy confines traffic to approved routes and loopback engine',asyn
     const response=await transport({body:{model:'fixture',stream:true}});let text='';for await(const chunk of response)text+=chunk;assert.match(text,/\[DONE\]/);
     async function denied(path,headers={}){return await new Promise((resolve,reject)=>{const req=request({socketPath:socket,path,headers},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();});}
     assert.equal(await denied('/private'),403);assert.equal(await denied('/v1/models?extra=1'),403);assert.equal(await denied('/v1/models',{authorization:'Bearer cloud-secret'}),403);
+    await assert.rejects(transport.embed({model:'fixture',input:'private note'}),/unavailable/);
     assert.deepEqual(seen.map(x=>[x.method,x.url,x.authorization]),[['GET','/v1/models',undefined],['POST','/v1/chat/completions',undefined]]);
     chmodSync(dir,0o777);assert.throws(()=>createLocalEngineProxy({socketPath:join(dir,'other.sock'),port:1}),/not protected/);chmodSync(dir,0o700);
+  }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
+
+test('opt-in embeddings use only the fixed socket route with bounded validated output',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-proxy-')),socket=join(dir,'engine.sock'),seen=[];let calls=0;
+  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen.push({url:req.url,headers:req.headers,body:JSON.parse(body)});res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(++calls===1?{data:[{index:0,embedding:[0.25,0.5]}]}:{data:[{index:0,embedding:[0,0]}]}));});
+  engine.listen(0,'127.0.0.1');await once(engine,'listening');const proxy=createLocalEngineProxy({socketPath:socket,port:engine.address().port,enableEmbeddings:true});
+  try{
+    await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});
+    assert.deepEqual(await transport.embed({model:'fixture',input:'synthetic text',credential:'never-forward'}),[0.25,0.5]);
+    assert.deepEqual(seen[0].body,{model:'fixture',input:'synthetic text'});assert.equal(seen[0].url,'/v1/embeddings');assert.equal(seen[0].headers.authorization,undefined);
+    await assert.rejects(transport.embed({model:'fixture',input:'bad vector'}),/Invalid local embedding/);
+    await assert.rejects(transport.embed({model:'fixture',input:'x'.repeat(16001)}),/Invalid/);assert.equal(calls,2);
   }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 

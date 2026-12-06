@@ -52,5 +52,26 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
       return parseModelList(text+decoder.decode());
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   };
+  // Internal only: no caller-selected route, destination or credential.
+  localStream.embed=async function({model,input,signal}={}){
+    if(typeof model!=='string'||!model||model.length>256||/[\x00-\x1f\x7f]/.test(model)||typeof input!=='string'||!input||input.length>16000)throw new Error('Invalid local embedding request');
+    const body=JSON.stringify({model,input});if(Buffer.byteLength(body)>65536)throw new Error('Local embedding request exceeds limit');
+    checkSocket();const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Local embedding cancelled'));
+    const timer=setTimeout(()=>controller.abort(new Error('Local embedding deadline exceeded')),Math.min(totalTimeoutMs,30000));
+    if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+    try{
+      const response=await new Promise((resolve,reject)=>{
+        const req=httpRequest({socketPath,path:'/v1/embeddings',method:'POST',agent:false,headers:{'content-type':'application/json',accept:'application/json'},signal:controller.signal},resolve);
+        req.setTimeout(Math.min(timeoutMs,10000),()=>req.destroy(new Error('Local embedding timed out')));req.on('error',reject);req.end(body);
+      });
+      if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Local embedding unavailable');}
+      let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
+      for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Local embedding response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
+      let data;try{data=JSON.parse(text+decoder.decode());}catch{throw new Error('Invalid local embedding response');}
+      const vector=data?.data?.[0]?.embedding;
+      if(!Array.isArray(data?.data)||data.data.length!==1||data.data[0].index!==0||!Array.isArray(vector)||!vector.length||vector.length>4096||vector.some(x=>typeof x!=='number'||!Number.isFinite(x)||Math.abs(x)>1e6)||!vector.some(x=>x!==0))throw new Error('Invalid local embedding response');
+      return vector;
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+  };
   return localStream;
 }
