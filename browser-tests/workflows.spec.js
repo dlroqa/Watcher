@@ -248,9 +248,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(localCard.getByRole('alert')).toContainText('invalid model list');await expect(localCard.getByRole('alert')).not.toContainText('private upstream details');
   await page.unroute('**/api/admin/providers/*/discover',malformedModels);
   await localCard.getByRole('button',{name:'Discover models'}).click();
-  await expect(localCard.getByText('discovered-local',{exact:true})).toBeVisible();
-  await localCard.getByRole('button',{name:'Add discovered model'}).click();
-  await expect(page.getByText('Model added.')).toBeVisible();
+  await expect(localCard.getByRole('button',{name:'Add discovered model fixture-local'})).toBeDisabled();
+  const addDiscovered=localCard.getByRole('button',{name:'Add discovered model discovered-local'});
+  await expect(addDiscovered).toBeEnabled();await addDiscovered.click();
+  await expect(page.getByText('Model added.')).toBeVisible();await expect(addDiscovered).toBeDisabled();
+  await expect(localCard.getByText('Model-list endpoint reachable; chat compatibility is unverified.')).toBeVisible();
   const discovered=localCard.locator('.model-list > div').filter({has:page.getByText('discovered-local',{exact:true})});
   await expect(discovered.getByRole('button',{name:'Remove model discovered-local'})).toBeDisabled();
   await discovered.getByRole('button',{name:'Disable model'}).click();
@@ -258,7 +260,7 @@ test('administrator creates an account through the interface',async({page},testI
   page.once('dialog',dialog=>dialog.dismiss());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
   await expect(discovered.getByText('discovered-local',{exact:true})).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
-  await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);
+  await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);await expect(addDiscovered).toBeEnabled();
   await localCard.getByRole('button',{name:'Disable',exact:true}).click();
   page.once('dialog',dialog=>dialog.accept());await localCard.getByRole('button',{name:`Remove provider ${name}`}).click();
   await expect(page.getByRole('alert')).toContainText('Remove the provider’s models');

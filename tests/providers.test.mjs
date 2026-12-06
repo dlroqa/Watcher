@@ -45,7 +45,9 @@ test('provider configuration requires an admin and never returns credentials',as
     assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext,stored);
     response=await app.inject({method:'GET',url:'/api/admin/providers',headers});
     assert.ok(!response.body.includes('credential')); assert.ok(!response.body.includes(payload.credential));
+    const epoch=response.json().providers.find(provider=>provider.id===id).config_epoch;assert.ok(Number.isInteger(epoch));
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'replacement'}})).statusCode,204);
+    assert.ok((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers.find(provider=>provider.id===id).config_epoch>epoch);
     assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext,id),'replacement');
     delete process.env.WATCHER_SECRET_KEY;
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload})).statusCode,503);
