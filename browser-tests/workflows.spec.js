@@ -11,6 +11,15 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('New memory').fill('A private saved fact');
   await page.getByRole('button',{name:'Save memory'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();
+  await page.getByLabel('New memory').fill('A different garden note');
+  await page.getByRole('button',{name:'Save memory'}).click();
+  await expect(page.getByText('A different garden note')).toBeVisible();
+  await page.getByLabel('Search saved memories').fill('FACT');
+  await expect(page.getByText('A private saved fact')).toBeVisible();
+  await expect(page.getByText('A different garden note')).toHaveCount(0);
+  await page.getByLabel('Search saved memories').fill('missing');
+  await expect(page.getByText('No matching memories.')).toBeVisible();
+  await page.getByLabel('Search saved memories').clear();
   const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download encrypted backup'}).click();
   const download=await downloadPromise,stream=await download.createReadStream();let backup='';for await(const chunk of stream)backup+=chunk;
   expect(backup).not.toContain('A private saved fact');
@@ -18,6 +27,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
   await page.getByRole('button',{name:'Unlock vault'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();
+  await page.getByLabel('Search saved memories').fill('fact');
   await page.getByRole('button',{name:'Add to draft'}).click();
   await expect(page.getByLabel('Message')).toHaveValue('Saved memory:\nA private saved fact');
   await page.getByLabel('Message').clear();
