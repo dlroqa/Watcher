@@ -7,6 +7,7 @@ import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {createLocalEngineProxy} from '../server/local-engine-proxy.mjs';
+import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
 const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
@@ -25,7 +26,17 @@ try{
   const second=await request('search_query: Where do tomatoes grow?');assert.equal(second.statusCode,200,second.body);
   const a=first.json().embedding,b=second.json().embedding;
   assert.equal(a.length,768);assert.equal(b.length,768);assert.ok(a.every(Number.isFinite)&&b.every(Number.isFinite));assert.notDeepEqual(a,b);
-  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,2);
+  const adapter={model:'fixture-nomic-v1',dimensions:768,embed:async(text,{purpose})=>{const result=await request(`${purpose==='document'?'search_document: ':'search_query: '}${text}`);assert.equal(result.statusCode,200,result.body);return result.json().embedding;}};
+  const index=await buildSemanticIndex({scope:admin.id,adapter,documents:[
+    {id:'cat',text:'A kitten sleeps on the sofa.'},
+    {id:'garden',text:'Tomatoes grow in the backyard garden.'},
+    {id:'space',text:'An astronaut studies distant stars.'}
+  ]});
+  try{
+    assert.equal((await index.search('feline resting indoors'))[0]?.id,'cat');
+    assert.equal((await index.search('cultivating vegetables outdoors'))[0]?.id,'garden');
+  }finally{index.dispose();}
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
-  console.log('Real local embedding transport and gateway smoke check passed.');
+  console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
 }finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}
