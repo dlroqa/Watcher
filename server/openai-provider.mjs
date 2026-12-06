@@ -1,5 +1,6 @@
 import {isIP} from 'node:net';
 import {modelDiscoveryEndpoint} from './model-discovery.mjs';
+import {ProviderError,providerFailure} from './provider-errors.mjs';
 
 export function validateProviderDetails(name,endpoint){
   if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
@@ -23,14 +24,14 @@ export function createOpenAIProvider(transport,{discover}={}){
     discoveryEndpoint:modelDiscoveryEndpoint,
     async discover({endpoint,credential,signal}){
       const target=modelDiscoveryEndpoint(endpoint);
-      if(!target||typeof discover!=='function')throw new Error('Provider discovery is unsupported');
-      return discover(target,{credential,signal});
+      if(!target||typeof discover!=='function')throw new ProviderError('unsupported');
+      try{return await discover(target,{credential,signal});}catch{throw providerFailure(signal);}
     },
     async stream({endpoint,credential,model,messages,outputLimitParameter,maxOutputTokens,signal}){
       if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
       const body={model,messages,stream:true};
       if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
-      return transport(endpoint,{credential,signal,body});
+      try{return await transport(endpoint,{credential,signal,body});}catch{throw providerFailure(signal);}
     }
   });
 }
@@ -40,7 +41,7 @@ export function createLocalProvider(transport){
   const formatted=createOpenAIProvider((_endpoint,{body,signal})=>transport({body,signal}));
   return Object.freeze({
     type:'local-socket',capabilities:formatted.capabilities,validateConfiguration:validateLocalDetails,
-    async discover({signal}){return transport.discover({signal});},
+    async discover({signal}){try{return await transport.discover({signal});}catch{throw providerFailure(signal);}},
     async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});}
   });
 }

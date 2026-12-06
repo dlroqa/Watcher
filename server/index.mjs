@@ -7,6 +7,7 @@ import {createOpenAIProvider,createLocalProvider,validateProviderDetails as prov
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {checkSyntheticStream} from './provider-check.mjs';
+import {providerErrorCode} from './provider-errors.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -492,7 +493,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         const checkedAt=Date.now();db.prepare('INSERT INTO model_checks(model_id,config_hash,checked_at) VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET config_hash=excluded.config_hash,checked_at=excluded.checked_at').run(config.id,fingerprint,checkedAt);
         db.exec('COMMIT');return {status:'ok',capability:'streaming_chat',checkedAt};
       }catch(error){db.exec('ROLLBACK');throw error;}
-    }catch{return reply.code(502).send({error:'Model check failed; review provider settings and try again'});}
+    }catch(error){return reply.code(502).send({error:'Model check failed; review provider settings and try again',code:providerErrorCode(error)});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
@@ -518,7 +519,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const current=getProvider();
       if(!user||user.id!==request.adminUser.id||user.role!=='admin'||!current?.enabled||current.is_local!==provider.is_local||current.endpoint!==provider.endpoint||current.credential_ciphertext!==provider.credential_ciphertext)return reply.code(403).send({error:'Administrator or provider access changed'});
       return {models};
-    }catch{return reply.code(502).send({error:'Model discovery failed; add models manually'});}
+    }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
     finally{detach();releaseLocalLease(db,lease);}
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
@@ -600,7 +601,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const timer=setInterval(checkSession,1000);timer.unref();
     let cleaned=false;
     const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
-    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch {cleanup();return reply.code(502).send({error:'Provider request failed'});}
+    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;

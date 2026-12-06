@@ -34,3 +34,12 @@ test('provider adapters validate configuration and keep local credentials isolat
   assert.equal(await local.stream({endpoint:'https://example.com',credential:'must-not-leak',model:'m',messages:[],outputLimitParameter:'max_tokens',maxOutputTokens:16,signal}),'stream');
   assert.equal(localSeen.credential,undefined);assert.equal(localSeen.endpoint,undefined);assert.equal(localSeen.body.model,'m');
 });
+
+test('adapter errors are standardized and omit provider details',async()=>{
+  const adapter=createOpenAIProvider(async()=>{throw new Error('private-key and internal response');});
+  const request={endpoint:'https://example.com',credential:'private-key',model:'m',messages:[],outputLimitParameter:'max_tokens',maxOutputTokens:16,signal:new AbortController().signal};
+  await assert.rejects(adapter.stream(request),error=>error.code==='unavailable'&&!error.message.includes('private-key')&&!error.message.includes('internal response'));
+  const cancelled=new AbortController();cancelled.abort();
+  await assert.rejects(adapter.stream({...request,signal:cancelled.signal}),error=>error.code==='cancelled');
+  await assert.rejects(adapter.discover({endpoint:'https://example.com/custom',signal:request.signal}),error=>error.code==='unsupported');
+});
