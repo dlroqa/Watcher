@@ -189,6 +189,14 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.method!=='GET' && request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     request.adminUser=user;
   };
+  app.get('/api/admin/operations',{preHandler:admin},async()=>{
+    const now=Date.now();
+    return {stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version,
+      localSocketConfigured:!!localTransport,localEmbeddingsEnabled:!!localTransport&&enableLocalEmbeddings===true,
+      activeLocalLeases:db.prepare('SELECT count(*) AS count FROM local_inference_leases WHERE expires_at>?').get(now).count,
+      activeMcpLeases:db.prepare('SELECT count(*) AS count FROM mcp_leases WHERE expires_at>?').get(now).count,
+      enabledProviders:db.prepare('SELECT count(*) AS count FROM providers WHERE enabled=1').get().count};
+  });
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
   app.get('/api/admin/audit',{preHandler:admin},async(request,reply)=>{
     const before=request.query.before;
