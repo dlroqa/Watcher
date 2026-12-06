@@ -486,9 +486,12 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}`,Date.now());
       const stream=await (config.is_local?localProvider:inferenceProvider).stream({endpoint:config.endpoint,credential,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
       await checkSyntheticStream(stream,controller.signal);
-      if(!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
-      const checkedAt=Date.now();db.prepare('INSERT INTO model_checks(model_id,config_hash,checked_at) VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET config_hash=excluded.config_hash,checked_at=excluded.checked_at').run(config.id,fingerprint,checkedAt);
-      return {status:'ok',capability:'streaming_chat',checkedAt};
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        if(!stillAuthorized()){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator or provider access changed'});}
+        const checkedAt=Date.now();db.prepare('INSERT INTO model_checks(model_id,config_hash,checked_at) VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET config_hash=excluded.config_hash,checked_at=excluded.checked_at').run(config.id,fingerprint,checkedAt);
+        db.exec('COMMIT');return {status:'ok',capability:'streaming_chat',checkedAt};
+      }catch(error){db.exec('ROLLBACK');throw error;}
     }catch{return reply.code(502).send({error:'Model check failed; review provider settings and try again'});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });
