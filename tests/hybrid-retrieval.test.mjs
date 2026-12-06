@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
+
+const documents=[
+  {id:'both',scope:'alice',text:'red garden',embeddingModel:'fixture-v1',embedding:[1,0]},
+  {id:'words',scope:'alice',text:'red garden',embeddingModel:'fixture-v1',embedding:[0,1]},
+  {id:'meaning',scope:'alice',text:'vegetable plot',embeddingModel:'fixture-v1',embedding:[0.9,0.1]},
+  {id:'other',scope:'bob',text:'red garden',embeddingModel:'fixture-v1',embedding:[1,0]},
+  {id:'different-model',scope:'alice',text:'unrelated',embeddingModel:'fixture-v2',embedding:[1,0]},
+];
+test('hybrid retrieval combines keyword and semantic ranks within the requested scope',()=>{
+  const result=hybridRetrieve({documents,scope:'alice',query:'red garden',embedding:[1,0],embeddingModel:'fixture-v1'});
+  assert.deepEqual(result.map(x=>x.id),['both','meaning','words']);
+  assert.deepEqual(Object.keys(result[0]).sort(),['id','score']);
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'red garden'}).map(x=>x.id),['both','words']);
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'',embedding:[1,0],embeddingModel:'fixture-v1',limit:1}).map(x=>x.id),['both']);
+});
+test('retrieval rejects malformed matching vectors and duplicate scoped IDs',()=>{
+  const base={scope:'alice',query:'red',embedding:[1,0],embeddingModel:'fixture-v1'};
+  assert.throws(()=>hybridRetrieve({...base,documents:[{id:'x',scope:'alice',text:'red',embeddingModel:'fixture-v1',embedding:[1]}]}),/embedding/);
+  assert.throws(()=>hybridRetrieve({...base,documents:[documents[0],documents[0]]}),/document/);
+  assert.throws(()=>hybridRetrieve({...base,embedding:[NaN,0],documents}),/embedding/);
+  assert.deepEqual(hybridRetrieve({...base,documents:[{id:'x',scope:'bob',text:null,embeddingModel:'fixture-v1',embedding:[NaN]}]}),[]);
+});
+test('empty queries and cancellation do not produce results',()=>{
+  assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'  '}),[]);
+  const controller=new AbortController();controller.abort();
+  assert.throws(()=>hybridRetrieve({documents,scope:'alice',query:'red',signal:controller.signal}),/cancelled/);
+});

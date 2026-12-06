@@ -1,0 +1,7 @@
+# Memory retrieval foundation
+
+The current Recall screen performs keyword search over conversations loaded for the signed-in account on that browser. It does not generate embeddings or automatically send history to an inference provider.
+
+`packages/core/hybrid-retrieval.mjs` is a provider-independent ranking component for a future memory adapter. Given a caller-selected scope, document text and optional embeddings, it ranks keyword matches and positive cosine similarities separately, then combines their ranks with reciprocal-rank fusion. It ignores embeddings from other model identifiers and returns IDs and ranking scores only. Inputs and output counts are bounded; invalid matching vectors and duplicate IDs fail closed. The caller must authenticate the actor and select the scope and documents: the scope string is a filter, not an authorization mechanism.
+
+The component runs in memory and does not load a model, create embeddings, persist an index, encrypt data, or contact a service. It is not yet connected to the Recall screen. Before integration, implement an explicit local embedding provider and indexing lifecycle, protect any stored embeddings and source text, handle model upgrades and deletion, and evaluate ranking quality and resource use with representative local data. Future Memorilla integration remains separate and must not assume latent representations are compatible with ordinary text APIs.
