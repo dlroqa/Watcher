@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
+
+// Fixed vectors model a local adapter; these fixtures do not claim semantic quality.
+const adapter={model:'fixture-v1',dimensions:2,embed:async(text)=>text.includes('garden')?[1,0]:text.includes('plants')?[0.9,0.1]:[0,1]};
+test('a scoped index combines semantic and keyword matches and can be disposed',async()=>{
+  const index=await buildSemanticIndex({scope:'account-a',adapter,documents:[{id:'a',text:'garden notes'},{id:'b',text:'plants outside'},{id:'c',text:'weather forecast'}]});
+  assert.equal(index.size,3);
+  assert.deepEqual((await index.search('garden')).map(x=>x.id),['a','b']);
+  index.dispose();assert.equal(index.size,0);await assert.rejects(index.search('garden'),/disposed/);
+});
+test('index validates vectors, document identities and cancellation',async()=>{
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter,documents:[{id:'x',text:'garden'},{id:'x',text:'plants'}]}),/document/);
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter:{...adapter,embed:async()=>[0,0]},documents:[{id:'x',text:'garden'}]}),/embedding/);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(buildSemanticIndex({scope:'a',adapter,documents:[],signal:controller.signal}),/cancelled/);
+});
+test('disposing or cancelling during embedding discards the pending result',async()=>{
+  let release,started;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+  const slow={...adapter,embed:async(text,{purpose})=>{if(purpose==='query'){started();await gate;}return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:slow,documents:[{id:'x',text:'garden'}]});
+  const pending=index.search('garden');await entered;index.dispose();release();await assert.rejects(pending,/disposed/);
+  let unblock,ready;const wait=new Promise(resolve=>{unblock=resolve;}),running=new Promise(resolve=>{ready=resolve;});
+  const controller=new AbortController(),task=buildSemanticIndex({scope:'a',documents:[{id:'x',text:'garden'}],signal:controller.signal,adapter:{...adapter,embed:async()=>{ready();await wait;return [1,0];}}});
+  await running;controller.abort();unblock();await assert.rejects(task,/cancelled/);
+});
