@@ -76,3 +76,24 @@ test('local provider registration requires operator configuration',async()=>{
   }
   finally{await app.close();}
 });
+
+test('restored embedding authorization cannot release an in-flight result',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-epoch-')),socket=join(dir,'engine.sock'),path=join(dir,'db.sqlite');let onStarted,release,gate;
+  const engine=createServer(async(req,res)=>{for await(const _chunk of req){}onStarted();await gate;res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{index:0,embedding:[0.2,0.8]}]}));});
+  engine.listen(socket);await once(engine,'listening');const db=openDatabase(path),other=openDatabase(path),app=buildApp(db,{localInferenceSocket:socket,enableLocalEmbeddings:true});
+  try{
+    const user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture');db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('model');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    for(const mutation of [
+      ()=>{other.exec("DELETE FROM model_capabilities WHERE model_id='model' AND capability='embeddings'; INSERT INTO model_capabilities VALUES('model','embeddings');");},
+      ()=>{other.exec("UPDATE models SET enabled=0 WHERE id='model'; UPDATE models SET enabled=1 WHERE id='model';");},
+      ()=>{other.exec("UPDATE providers SET enabled=0 WHERE id='local'; UPDATE providers SET enabled=1 WHERE id='local';");}
+    ]){
+      const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});
+      const pending=app.inject({method:'POST',url:'/api/memory/embeddings',headers,payload:{model:'model',text:'synthetic',confirm:true}});await started;mutation();release();
+      assert.notEqual((await pending).statusCode,200);
+    }
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  }finally{release?.();await app.close();other.close();engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});

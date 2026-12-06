@@ -590,13 +590,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['model','text','confirm'].includes(k))||body.confirm!==true||typeof body.model!=='string'||typeof body.text!=='string'||!body.text||body.text.length>16000)return reply.code(400).send({error:'Invalid embedding request'});
     if(!enableLocalEmbeddings||!localTransport)return reply.code(503).send({error:'Local embeddings are not configured'});
-    const selection=()=>db.prepare("SELECT m.model_id,m.provider_id FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(body.model);
+    const selection=()=>db.prepare("SELECT m.model_id,m.provider_id,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(body.model);
     const selected=selection();if(!selected)return reply.code(404).send({error:'Embedding model unavailable'});
     const day=new Date().toISOString().slice(0,10),usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
     const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
     const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
-    const authorized=()=>{const current=selection();return sessionUser(db,token)?.id===user.id&&current?.provider_id===selected.provider_id&&current?.model_id===selected.model_id;};
+    const authorized=()=>{const current=selection();return sessionUser(db,token)?.id===user.id&&current?.provider_id===selected.provider_id&&current?.model_id===selected.model_id&&current?.epoch===selected.epoch;};
     const timer=setInterval(()=>{try{if(authorized())return;}catch{}controller.abort();},1000);timer.unref();
     try{
       const embedding=await localTransport.embed({model:selected.model_id,input:body.text,signal:controller.signal});

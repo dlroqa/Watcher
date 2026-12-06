@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=16;
+export const CURRENT_SCHEMA_VERSION=17;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -31,6 +31,35 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS model_capabilities(model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,capability TEXT NOT NULL CHECK(capability IN ('chat','vision','tools','embeddings')),PRIMARY KEY(model_id,capability));
+  CREATE TABLE IF NOT EXISTS model_security_epochs(model_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL DEFAULT 0);
+  CREATE TRIGGER IF NOT EXISTS model_epoch_insert AFTER INSERT ON models BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_epoch_delete AFTER DELETE ON models BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_epoch_update AFTER UPDATE OF enabled,model_id,provider_id ON models WHEN OLD.enabled IS NOT NEW.enabled OR OLD.model_id IS NOT NEW.model_id OR OLD.provider_id IS NOT NEW.provider_id BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS embedding_epoch_insert AFTER INSERT ON model_capabilities WHEN NEW.capability='embeddings' BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS embedding_epoch_delete AFTER DELETE ON model_capabilities WHEN OLD.capability='embeddings' BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS embedding_epoch_update AFTER UPDATE ON model_capabilities WHEN OLD.capability='embeddings' OR NEW.capability='embeddings' BEGIN
+    INSERT INTO model_security_epochs(model_id,epoch) SELECT OLD.model_id,1 WHERE OLD.capability='embeddings' ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO model_security_epochs(model_id,epoch) SELECT NEW.model_id,1 WHERE NEW.capability='embeddings' ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_epoch_update AFTER UPDATE OF enabled ON providers WHEN OLD.enabled IS NOT NEW.enabled BEGIN
+    INSERT INTO model_security_epochs(model_id,epoch) SELECT id,1 FROM models WHERE provider_id=NEW.id ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS local_provider_epoch_insert AFTER INSERT ON local_providers BEGIN
+    INSERT INTO model_security_epochs(model_id,epoch) SELECT id,1 FROM models WHERE provider_id=NEW.provider_id ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS local_provider_epoch_delete AFTER DELETE ON local_providers BEGIN
+    INSERT INTO model_security_epochs(model_id,epoch) SELECT id,1 FROM models WHERE provider_id=OLD.provider_id ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TABLE IF NOT EXISTS model_checks(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,config_hash TEXT NOT NULL,checked_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS user_quotas(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, daily_request_limit INTEGER NOT NULL CHECK(daily_request_limit BETWEEN 1 AND 10000));
@@ -61,6 +90,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(14);
   INSERT OR IGNORE INTO schema_migrations VALUES(15);
   INSERT OR IGNORE INTO schema_migrations VALUES(16);
+  INSERT OR IGNORE INTO schema_migrations VALUES(17);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
