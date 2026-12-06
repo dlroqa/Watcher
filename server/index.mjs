@@ -580,7 +580,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     reply.header('cache-control','no-store');
     if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie]))return reply.code(401).send({error:'Authentication required'});
     if(!enableLocalEmbeddings||!localTransport)return {models:[]};
-    return {models:db.prepare("SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id").all()};
+    return {models:db.prepare("SELECT m.id,m.model_id,p.name AS provider,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id").all()};
   });
   app.post('/api/memory/embeddings',async(request,reply)=>{
     reply.header('cache-control','no-store');
@@ -588,10 +588,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!user)return reply.code(401).send({error:'Authentication required'});
     if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['model','text','confirm'].includes(k))||body.confirm!==true||typeof body.model!=='string'||typeof body.text!=='string'||!body.text||body.text.length>16000)return reply.code(400).send({error:'Invalid embedding request'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['model','text','confirm','expectedEpoch'].includes(k))||body.confirm!==true||typeof body.model!=='string'||typeof body.text!=='string'||!body.text||body.text.length>16000||(body.expectedEpoch!==undefined&&(!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)))return reply.code(400).send({error:'Invalid embedding request'});
     if(!enableLocalEmbeddings||!localTransport)return reply.code(503).send({error:'Local embeddings are not configured'});
     const selection=()=>db.prepare("SELECT m.model_id,m.provider_id,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(body.model);
     const selected=selection();if(!selected)return reply.code(404).send({error:'Embedding model unavailable'});
+    if(body.expectedEpoch!==undefined&&body.expectedEpoch!==selected.epoch)return reply.code(409).send({error:'Embedding model changed; reload models and rebuild the index'});
     const day=new Date().toISOString().slice(0,10),usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
     const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
@@ -599,9 +600,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const authorized=()=>{const current=selection();return sessionUser(db,token)?.id===user.id&&current?.provider_id===selected.provider_id&&current?.model_id===selected.model_id&&current?.epoch===selected.epoch;};
     const timer=setInterval(()=>{try{if(authorized())return;}catch{}controller.abort();},1000);timer.unref();
     try{
+      if(!authorized())return reply.code(409).send({error:'Embedding model changed; reload models and rebuild the index'});
       const embedding=await localTransport.embed({model:selected.model_id,input:body.text,signal:controller.signal});
       if(!authorized()||controller.signal.aborted)return reply.code(403).send({error:'Session or model access changed'});
-      return {embedding};
+      return {embedding,epoch:selected.epoch};
     }catch{return reply.code(502).send({error:'Local embedding request failed'});}
     finally{clearInterval(timer);detach();releaseLocalLease(db,lease);}
   });

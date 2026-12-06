@@ -67,12 +67,17 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
   expect(sentTexts[0]).toBe('search_document: A private saved fact');
   expect(sentTexts[1]).toBe('search_query: meaning');
+  await page.evaluate(async()=>{for(const enabled of [false,true]){const response=await fetch('/api/admin/providers/embedding-provider',{method:'PATCH',headers:{'content-type':'application/json','x-watcher-request':'1'},body:JSON.stringify({enabled})});if(!response.ok)throw new Error('Unable to change fixture provider');}});
+  await page.getByRole('button',{name:'Search with semantic index'}).click();
+  await expect(page.getByRole('alert')).toContainText('Embedding model changed');
+  await expect(page.getByText('Index ready')).toHaveCount(0);
+  await page.getByRole('button',{name:'Load local embedding models'}).click();
   await page.getByLabel('Query prefix (optional)').fill('new prefix: ');
   await expect(page.getByText('Index ready')).toHaveCount(0);
   await page.getByLabel('Search saved memories').clear();
   const account=await page.evaluate(async()=>{const user=(await (await fetch('/api/auth/me')).json()).user;const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').add({account:user.id,id:'external-change',iv:new Uint8Array(12),ciphertext:new Uint8Array(16)});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();return user.id;});
   await page.getByRole('button',{name:'Build temporary index'}).click();
-  await expect(page.getByRole('alert')).toContainText('Memories changed in another tab');expect(embeddingRequests).toBe(2);
+  await expect(page.getByRole('alert')).toContainText('Memories changed in another tab');expect(embeddingRequests).toBe(3);
   await page.evaluate(async account=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('watcher-memory-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});await new Promise((resolve,reject)=>{const tx=db.transaction('records','readwrite');tx.objectStore('records').delete([account,'external-change']);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();},account);
   const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Download encrypted backup'}).click();
   const download=await downloadPromise,stream=await download.createReadStream();let backup='';for await(const chunk of stream)backup+=chunk;

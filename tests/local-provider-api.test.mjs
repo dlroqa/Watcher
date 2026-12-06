@@ -39,9 +39,9 @@ test('administrator registers an operator-bound local provider without credentia
 });
 
 test('embedding API requires explicit opt-in, a declared local model, quota and active session',async()=>{
-  const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-api-')),socket=join(dir,'engine.sock');let seen,onStarted,release,delayed=false;
+  const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-api-')),socket=join(dir,'engine.sock');let seen,onStarted,release,delayed=false,calls=0;
   const started=new Promise(resolve=>{onStarted=resolve;}),gate=new Promise(resolve=>{release=resolve;});
-  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};if(delayed){onStarted();await gate;}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{index:0,embedding:[0.2,0.8]}]}));});
+  const engine=createServer(async(req,res)=>{calls++;let body='';for await(const chunk of req)body+=chunk;seen={url:req.url,authorization:req.headers.authorization,body:JSON.parse(body)};if(delayed){onStarted();await gate;}res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{index:0,embedding:[0.2,0.8]}]}));});
   engine.listen(socket);await once(engine,'listening');const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:socket,enableLocalEmbeddings:true});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
@@ -52,9 +52,13 @@ test('embedding API requires explicit opt-in, a declared local model, quota and 
     assert.equal((await call()).statusCode,404);
     assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[]);
     db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('model');
-    assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[{id:'model',model_id:'fixture',provider:'Local'}]);
-    const response=await call();assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{embedding:[0.2,0.8]});assert.equal(response.headers['cache-control'],'no-store');
+    const models=(await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models;
+    assert.equal(models.length,1);const epoch=models[0].epoch;assert.ok(Number.isSafeInteger(epoch));assert.deepEqual(models[0],{id:'model',model_id:'fixture',provider:'Local',epoch});
+    const response=await call(headers,{...payload,expectedEpoch:epoch});assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{embedding:[0.2,0.8],epoch});assert.equal(response.headers['cache-control'],'no-store');
     assert.equal(seen.url,'/v1/embeddings');assert.equal(seen.authorization,undefined);assert.deepEqual(seen.body,{model:'fixture',input:'synthetic note'});
+    assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
+    db.exec("UPDATE providers SET enabled=0 WHERE id='local'; UPDATE providers SET enabled=1 WHERE id='local';");
+    assert.equal((await call(headers,{...payload,expectedEpoch:epoch})).statusCode,409);assert.equal(calls,1);
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
     const one=acquireLocalLease(db),two=acquireLocalLease(db);assert.equal((await call()).statusCode,429);releaseLocalLease(db,one);releaseLocalLease(db,two);
     delayed=true;const pending=call();await started;revokeSession(db,token);release();assert.notEqual((await pending).statusCode,200);
