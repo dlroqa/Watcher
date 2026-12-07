@@ -522,15 +522,22 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return {models:modelMetadata(db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id))};
   });
   app.get('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
-    if(!db.prepare('SELECT 1 FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id))return reply.code(404).send({error:'Model not found'});
-    return {restricted:!!db.prepare('SELECT 1 FROM model_restrictions WHERE model_id=?').get(request.params.modelId),userIds:db.prepare('SELECT user_id FROM model_access_grants WHERE model_id=? ORDER BY user_id').all(request.params.modelId).map(row=>row.user_id)};
+    db.exec('BEGIN');
+    try{
+      const model=db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?').get(request.params.modelId,request.params.id);
+      if(!model){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      const result={restricted:!!db.prepare('SELECT 1 FROM model_restrictions WHERE model_id=?').get(request.params.modelId),userIds:db.prepare('SELECT user_id FROM model_access_grants WHERE model_id=? ORDER BY user_id').all(request.params.modelId).map(row=>row.user_id),epoch:model.epoch};
+      db.exec('COMMIT');return result;
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||typeof body.restricted!=='boolean'||!Array.isArray(body.userIds)||body.userIds.length>1000||body.userIds.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(body.userIds).size!==body.userIds.length||(!body.restricted&&body.userIds.length))return reply.code(400).send({error:'Invalid model access policy'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0||typeof body.restricted!=='boolean'||!Array.isArray(body.userIds)||body.userIds.length>1000||body.userIds.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(body.userIds).size!==body.userIds.length||(!body.restricted&&body.userIds.length))return reply.code(400).send({error:'Invalid model access policy'});
     db.exec('BEGIN IMMEDIATE');
     try{
-      if(!db.prepare('SELECT 1 FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      const model=db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?').get(request.params.modelId,request.params.id);
+      if(!model){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      if(model.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Model access changed; review the current policy and try again'});}
       const account=db.prepare('SELECT suspended FROM users WHERE id=?');
       for(const id of body.userIds){const row=account.get(id);if(!row||row.suspended){db.exec('ROLLBACK');return reply.code(400).send({error:'Model access requires active accounts'});}}
       const existing=new Set(db.prepare('SELECT user_id FROM model_access_grants WHERE model_id=?').all(request.params.modelId).map(row=>row.user_id)),desired=new Set(body.userIds);
@@ -540,7 +547,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(body.restricted)db.prepare('INSERT OR IGNORE INTO model_restrictions(model_id) VALUES(?)').run(request.params.modelId);
       else db.prepare('DELETE FROM model_restrictions WHERE model_id=?').run(request.params.modelId);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.access:${request.params.modelId}`,Date.now());
-      db.exec('COMMIT');return {restricted:body.restricted,userIds:[...body.userIds].sort()};
+      const epoch=db.prepare('SELECT COALESCE((SELECT epoch FROM model_security_epochs WHERE model_id=?),0) AS epoch').get(request.params.modelId).epoch;
+      db.exec('COMMIT');return {restricted:body.restricted,userIds:[...body.userIds].sort(),epoch};
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/providers/:id/models/:modelId/capabilities',{preHandler:admin},async(request,reply)=>{

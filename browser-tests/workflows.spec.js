@@ -358,6 +358,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Credential replaced.')).toBeVisible();await expect(cloudCard.getByText('API key configured')).toBeVisible();
   await cloudCard.getByText('Account access for test-model').click();
   const modelPolicy=cloudCard.getByLabel('Access policy for test-model');await expect(modelPolicy).toBeEnabled();await modelPolicy.selectOption('restricted');
+  await cloudCard.getByLabel('Model test-model access for browseradmin').check();
+  const conflict=route=>route.request().method()==='PUT'?route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'Model access changed; review the current policy and try again'})}):route.continue();
+  await page.route('**/api/admin/providers/*/models/*/access',conflict);await cloudCard.getByRole('button',{name:'Save model access'}).click();
+  await expect(page.getByRole('alert')).toContainText('Model access changed');await expect(modelPolicy).toHaveValue('all');await expect(modelPolicy).toBeEnabled();
+  await page.unroute('**/api/admin/providers/*/models/*/access',conflict);await modelPolicy.selectOption('restricted');
   await cloudCard.getByLabel('Model test-model access for browseradmin').check();await cloudCard.getByRole('button',{name:'Save model access'}).click();
   await expect(page.getByText('Model access saved.')).toBeVisible();await expect(modelPolicy).toHaveValue('restricted');await expect(modelPolicy).toBeEnabled();
   await modelPolicy.selectOption('all');await cloudCard.getByRole('button',{name:'Save model access'}).click();await expect(modelPolicy).toHaveValue('all');await expect(modelPolicy).toBeEnabled();
