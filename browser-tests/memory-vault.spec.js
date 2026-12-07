@@ -39,6 +39,32 @@ test('vault changes notify other instances of the same account',async({page})=>{
   expect(result).toEqual({afterOther:0,afterSame:1});
 });
 
+test('editing rejects stale records and concurrent changes without overwriting them',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const results=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple',results=[];
+    for(const mode of ['edit','delete']){
+      const first=await createMemoryVault(mode,password);await first.put('note',{text:'original',metadata:'retained'});const second=await unlockMemoryVault(mode,password);
+      const expected=await first.get('note');let release,started;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),subtle=crypto.subtle,original=subtle.encrypt;
+      Object.defineProperty(subtle,'encrypt',{configurable:true,value:function(...args){delete subtle.encrypt;started();return gate.then(()=>original.apply(this,args));}});
+      let rejected=false;
+      try{
+        const pending=first.replace('note',expected,{...expected,text:'my edit'}).then(()=>false,()=>true);await entered;
+        if(mode==='edit')await second.put('note',{text:'other edit',metadata:'retained'});else await second.delete('note');
+        release();rejected=await pending;
+      }finally{release();delete subtle.encrypt;}
+      const current=await second.get('note');let staleRejected=false;try{await first.replace('note',expected,{text:'stale edit'});}catch{staleRejected=true;}
+      if(mode==='edit')await second.replace('note',current,{...current,text:'valid edit'});
+      const after=await second.get('note');first.lock();second.lock();results.push({mode,rejected,staleRejected,current,after});
+    }return results;
+  });
+  expect(results).toEqual([
+    {mode:'edit',rejected:true,staleRejected:true,current:{text:'other edit',metadata:'retained'},after:{text:'valid edit',metadata:'retained'}},
+    {mode:'delete',rejected:true,staleRejected:true,current:null,after:null}
+  ]);
+});
+
 test('passphrase rotation preserves records and rejects old-key writes atomically',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));

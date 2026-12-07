@@ -36,8 +36,12 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('New memory').fill('A different garden note');
   await page.getByRole('button',{name:'Save memory'}).click();
   await expect(page.getByText('A different garden note')).toBeVisible();
+  const garden=page.locator('.recall-item').filter({hasText:'A different garden note'});
+  await garden.getByRole('button',{name:'Edit memory'}).click();await garden.getByLabel('Edit memory text').fill('A different garden note edited');await garden.getByRole('button',{name:'Save changes'}).click();
+  await expect(page.getByText('Memory updated on this device.')).toBeVisible();
+
   await expect(page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'})).toBeChecked();
-  await expect(page.getByRole('checkbox',{name:'Include A different garden note in semantic index'})).not.toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Include A different garden note edited in semantic index'})).not.toBeChecked();
   await page.getByLabel('Search saved memories').fill('FACT');
   await expect(page.getByText('A private saved fact')).toBeVisible();
   await expect(page.getByText('A different garden note')).toHaveCount(0);

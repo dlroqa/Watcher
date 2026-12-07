@@ -14,10 +14,10 @@ async function encrypt(key,account,id,value){const iv=crypto.getRandomValues(new
 async function decrypt(key,account,id,record){return crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(account,id)},key,record.ciphertext);}
 function get(db,store,key){return new Promise((resolve,reject)=>{const tx=db.transaction(store),request=tx.objectStore(store).get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
 function write(db,store,method,value){return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store)[method](value);tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||new Error('Vault write failed'));});}
-function writeMemory(db,account,id,encrypted,stamp){return new Promise((resolve,reject)=>{
-  let count=0,total=encrypted.ciphertext.byteLength,reason='Vault write failed';
+function writeMemory(db,account,id,encrypted,stamp,expected=null){return new Promise((resolve,reject)=>{
+  let count=0,total=encrypted.ciphertext.byteLength,found=false,reason='Vault write failed';
   const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
-  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}c.continue();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; delete memories before saving more.';tx.abort();return;}store.put({account,id,...encrypted});};};
+  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}else if(expected!==null){found=true;let current;try{current=JSON.stringify(packed(c.value));}catch{}if(current!==expected){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}}c.continue();return;}if(expected!==null&&!found){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; delete memories before saving more.';tx.abort();return;}store.put({account,id,...encrypted});};};
   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
 });}
 function base64(bytes){const array=new Uint8Array(bytes);let binary='';for(let i=0;i<array.length;i++)binary+=String.fromCharCode(array[i]);return btoa(binary);}
@@ -89,6 +89,17 @@ class MemoryVault{
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
     const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
     await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp);this.#notify();
+  }
+  async replace(id,expected,value){
+    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
+    let expectedText,text;try{expectedText=JSON.stringify(expected);text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
+    if(typeof expectedText!=='string'||typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
+    const record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
+    if(!record)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
+    this.#unlocked();if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
+    await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp,JSON.stringify(packed(record)));this.#notify();
   }
   async get(id){
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
