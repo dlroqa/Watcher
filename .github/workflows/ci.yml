@@ -85,7 +85,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/watcher-model"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/watcher-model/model.gguf" 'https://huggingface.co/backpack-run/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf'
           echo 'dd18a11b8634d1684448986b8c166f75319f52082d759654aaa8fe5bd2f057e3  '"$RUNNER_TEMP/watcher-model/model.gguf" | sha256sum --check
-          printf 'FROM /models/model.gguf\nPARAMETER num_ctx 512\n' > "$RUNNER_TEMP/watcher-model/Modelfile"
+          printf 'FROM /models/model.gguf\nPARAMETER num_ctx 512\nPARAMETER temperature 0\n' > "$RUNNER_TEMP/watcher-model/Modelfile"
       - name: Start pinned engine on loopback
         env:
           ENGINE_KIND: ${{ matrix.engine }}
