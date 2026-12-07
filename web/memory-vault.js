@@ -26,7 +26,11 @@ function packed(record){return {iv:base64(record.iv),ciphertext:base64(record.ci
 function safeStamp(record){try{return JSON.stringify([record.version,record.iterations,base64(record.salt),packed(record)]);}catch{return null;}}
 function unpack(record,max){if(!record||typeof record!=='object')throw new Error('Invalid vault backup');const iv=bytes(record.iv,12),ciphertext=bytes(record.ciphertext,max);if(iv.length!==12||ciphertext.length<16)throw new Error('Invalid vault backup');return {iv,ciphertext};}
 function snapshot(db,account){return new Promise((resolve,reject)=>{let total=0;const records=[],tx=db.transaction(['vaults','records']),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true),cursor=tx.objectStore('records').openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){records.push(c.value);total+=c.value.ciphertext?.byteLength||0;if(records.length>MAX_BACKUP_RECORDS||total>MAX_BACKUP){tx.abort();return;}c.continue();}};tx.oncomplete=()=>resolve({vault:vault.result,records});tx.onabort=()=>reject(tx.error||new Error('Vault backup limit exceeded'));});}
-function deleteMemory(db,account,id,stamp){return new Promise((resolve,reject)=>{let changed=false;const tx=db.transaction(['vaults','records'],'readwrite'),request=tx.objectStore('vaults').get(account);request.onsuccess=()=>{if(safeStamp(request.result)!==stamp){changed=true;tx.abort();return;}tx.objectStore('records').delete([account,id]);};tx.oncomplete=resolve;tx.onabort=()=>reject(changed?new Error('Vault key changed; unlock again.'):tx.error||new Error('Vault delete failed'));});}
+function deleteMemory(db,account,id,stamp,expected=null){return new Promise((resolve,reject)=>{
+  let reason='Vault delete failed';const tx=db.transaction(['vaults','records'],'readwrite'),request=tx.objectStore('vaults').get(account),store=tx.objectStore('records');
+  request.onsuccess=()=>{if(safeStamp(request.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}if(expected===null){store.delete([account,id]);return;}const current=store.get([account,id]);current.onsuccess=()=>{let actual;try{if(current.result)actual=JSON.stringify(packed(current.result));}catch{}if(actual!==expected){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}store.delete([account,id]);};};
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
+});}
 function commitRotation(db,account,stamp,records,metadata,replacements){return new Promise((resolve,reject)=>{
   let changed=false,count=0;const expected=new Map(records.map(record=>[record.id,JSON.stringify(packed(record))]));
   const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
@@ -105,6 +109,16 @@ class MemoryVault{
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
     if(!record)return null;
     try{const text=decoder.decode(await decrypt(key,this.#account,id,record));this.#unlocked();return JSON.parse(text);}catch{throw new Error('Memory could not be decrypted');}
+  }
+  async deleteIfUnchanged(id,expected){
+    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
+    let expectedText;try{expectedText=JSON.stringify(expected);}catch{throw new Error('Memory must be JSON serializable');}
+    if(typeof expectedText!=='string')throw new Error('Memory must be JSON serializable');
+    const record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
+    if(!record)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
+    this.#unlocked();if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    await deleteMemory(this.#db,this.#account,id,this.#stamp,JSON.stringify(packed(record)));this.#notify();
   }
   async delete(id){identifier(id);this.#unlocked();await deleteMemory(this.#db,this.#account,id,this.#stamp);this.#notify();}
   async changePassphrase(password){
