@@ -14,4 +14,6 @@ Before enabling a general connector runtime, extend the versioned manifest and l
 
 The MCP HTTPS transport accepts JSON or bounded SSE responses, including mixed CR, LF and CRLF line endings and multi-line data fields. It rejects malformed UTF-8 and unsolicited server requests; response-size limits, TLS verification, DNS pinning and redirect rejection remain in force.
 
+When an MCP tool returns `isError: true`, the manual tool screen labels the response as an error and preserves that status if the user explicitly adds it to a chat draft. A reported error does not establish whether a remote side effect occurred.
+
 MCP integration must preserve explicit user approval, show the untrusted tool description and arguments, revalidate grants and reviewed tool details, and label returned data as untrusted. Model-initiated execution requires a separate authorization and approval design; it is not enabled by this preparation. Add adversarial tests for grant revocation, cross-account isolation, schema changes, prompt injection, SSRF, process termination and resource exhaustion before exposing any runtime endpoint.

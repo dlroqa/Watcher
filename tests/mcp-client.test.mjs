@@ -35,6 +35,14 @@ test('MCP rejects unsupported negotiation, absent capabilities, repeated cursors
   await assert.rejects(malformed.initialize(),/Invalid MCP response/);
 });
 
+test('tool-level error status survives the protocol layer',async()=>{
+  const result={isError:true,content:[{type:'text',text:'synthetic tool error'}]};
+  const {client}=fixture(message=>message.method==='initialize'?initialization:result);await client.initialize();
+  assert.deepEqual(await client.callTool('fixture',{}),result);
+  const invalid=fixture(message=>message.method==='initialize'?initialization:{isError:'yes',content:[]});await invalid.client.initialize();
+  await assert.rejects(invalid.client.callTool('fixture',{}),/Invalid MCP tool result/);
+});
+
 test('MCP refuses duplicate tools, invalid calls and server errors',async()=>{
   const duplicate=fixture(message=>message.method==='initialize'?initialization:{tools:[{name:'x',inputSchema:{}},{name:'x',inputSchema:{}}]});await duplicate.client.initialize();
   await assert.rejects(duplicate.client.listTools(),/Invalid MCP tool/);

@@ -332,6 +332,14 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Review and run'}).click();
   await page.getByRole('button',{name:'Stop MCP request'}).click();
   await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');
+  await page.getByLabel('Tool arguments').fill('{"fail":true}');
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
+  await expect(page.getByRole('heading',{name:'Tool error'})).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('The remote tool reported an error');
+  await page.getByRole('button',{name:'Add result to chat draft'}).click();
+  await expect(page.getByLabel('Message')).toHaveValue(/MCP tool error from.*untrusted external content/s);
+  await page.getByLabel('Message').clear();await page.getByRole('button',{name:'MCP connections'}).click();
+  await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await page.getByLabel('Tool arguments').fill('{"input":"synthetic"}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
