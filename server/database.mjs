@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=27;
+export const CURRENT_SCHEMA_VERSION=28;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -178,6 +178,34 @@ export function openDatabase(path) {
   CREATE TRIGGER IF NOT EXISTS mcp_approval_connection_update AFTER UPDATE OF endpoint,credential_ciphertext ON mcp_connections WHEN OLD.endpoint IS NOT NEW.endpoint OR OLD.credential_ciphertext IS NOT NEW.credential_ciphertext BEGIN
     DELETE FROM mcp_approvals WHERE connection_id=NEW.id;
   END;
+  CREATE TABLE IF NOT EXISTS mcp_tool_restrictions(connection_id TEXT PRIMARY KEY REFERENCES mcp_connections(id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS mcp_tool_allowlist(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,tool_name TEXT NOT NULL,PRIMARY KEY(connection_id,tool_name));
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_restriction_insert AFTER INSERT ON mcp_tool_restrictions BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(NEW.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=NEW.connection_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_restriction_delete AFTER DELETE ON mcp_tool_restrictions BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(OLD.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=OLD.connection_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_restriction_update AFTER UPDATE ON mcp_tool_restrictions BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(OLD.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO mcp_connection_epochs VALUES(NEW.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id IN (OLD.connection_id,NEW.connection_id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_allow_insert AFTER INSERT ON mcp_tool_allowlist BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(NEW.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=NEW.connection_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_allow_delete AFTER DELETE ON mcp_tool_allowlist BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(OLD.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=OLD.connection_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_policy_allow_update AFTER UPDATE ON mcp_tool_allowlist BEGIN
+    INSERT INTO mcp_connection_epochs VALUES(OLD.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO mcp_connection_epochs VALUES(NEW.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id IN (OLD.connection_id,NEW.connection_id);
+  END;
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS mcp_leases(id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
@@ -207,6 +235,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(25);
   INSERT OR IGNORE INTO schema_migrations VALUES(26);
   INSERT OR IGNORE INTO schema_migrations VALUES(27);
+  INSERT OR IGNORE INTO schema_migrations VALUES(28);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

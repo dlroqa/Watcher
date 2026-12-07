@@ -329,6 +329,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByLabel(`New MCP token for ${connectionName}`)).toHaveValue('');
   await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
+  const connectionCard=page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})});
+  await connectionCard.getByText('Tool policy',{exact:true}).click();const toolPolicy=page.getByLabel(`Tool access for ${connectionName}`);await expect(toolPolicy).toBeEnabled();
+  await toolPolicy.selectOption('selected');await page.getByLabel(`Allowed tool names for ${connectionName}`).fill('fixture_tool');
+  await connectionCard.getByRole('button',{name:'Save tool policy'}).click();await expect(connectionCard.getByText('Tool policy saved.')).toBeVisible();
+
   await page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})}).getByText('Account access',{exact:true}).click();
   const access=page.getByLabel(`MCP access for browseruser to ${connectionName}`);
   await access.click();await expect(access).toBeChecked();
