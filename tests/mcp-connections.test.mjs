@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -115,8 +115,9 @@ test('a revoked and restored MCP grant cannot authorize old discovery or tool wo
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('connection','Fixture','https://example.com/mcp');
     db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());
-    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},reviewHash=createHash('sha256').update(JSON.stringify(tool)).digest('hex');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
     for(const mode of ['discovery','before-call','during-call']){
+      target=null;const reviewHash=(await app.inject({method:'POST',url:'/api/mcp-connections/connection/tools',headers,payload:{}})).json().tools[0].reviewHash;
       target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});
       const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
       await started;other.exec('BEGIN IMMEDIATE');other.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('connection',user.id);other.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());other.exec('COMMIT');release();
@@ -168,8 +169,9 @@ test('restored MCP connection configuration cannot authorize old discovery or to
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('connection','Fixture','https://example.com/mcp');
     db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());
-    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},reviewHash=createHash('sha256').update(JSON.stringify(tool)).digest('hex');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
     for(const change of ['credential','endpoint'])for(const mode of ['discovery','before-call','during-call']){
+      target=null;const reviewHash=(await app.inject({method:'POST',url:'/api/mcp-connections/connection/tools',headers,payload:{}})).json().tools[0].reviewHash;
       target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});const before=calls;
       const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
       await started;other.exec('BEGIN IMMEDIATE');
@@ -181,4 +183,25 @@ test('restored MCP connection configuration cannot authorize old discovery or to
     }
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
   }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('MCP reviews are bound to session, connection and authorization state',async()=>{
+  let calls=0;const tool={name:'fixture',description:'Review me',inputSchema:{type:'object'}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'ok'}]}};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    for(const id of ['first','second']){db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run(id,id,'https://example.com/mcp');for(const actor of [user,other])db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run(id,actor.id,admin.id,Date.now());}
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),one=headers(user.id),newSession=headers(user.id),otherHeaders=headers(other.id);
+    const discover=async()=>{const result=await app.inject({method:'POST',url:'/api/mcp-connections/first/tools',headers:one,payload:{}});assert.equal(result.statusCode,200);return result.json().tools[0].reviewHash;};
+    const invoke=(id,h,reviewHash)=>app.inject({method:'POST',url:`/api/mcp-connections/${id}/call`,headers:h,payload:{name:'fixture',arguments:{},reviewHash}});
+    let review=await discover();
+    assert.equal((await invoke('first',newSession,review)).statusCode,409);assert.equal((await invoke('first',otherHeaders,review)).statusCode,409);assert.equal((await invoke('second',one,review)).statusCode,409);
+    db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('first',user.id);db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('first',user.id,admin.id,Date.now());
+    assert.equal((await invoke('first',one,review)).statusCode,409);review=await discover();
+    db.exec("UPDATE mcp_connections SET endpoint='https://other.example/mcp' WHERE id='first'; UPDATE mcp_connections SET endpoint='https://example.com/mcp' WHERE id='first';");
+    assert.equal((await invoke('first',one,review)).statusCode,409);assert.equal(calls,0);
+    review=await discover();assert.equal((await invoke('first',one,review)).statusCode,200);assert.equal(calls,1);
+  }finally{await app.close();}
 });

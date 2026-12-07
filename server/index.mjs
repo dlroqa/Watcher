@@ -15,7 +15,7 @@ import {createMcpTransport} from './mcp-transport.mjs';
 import {validateMcpArguments} from './mcp-schema.mjs';
 import {acquireMcpLease,releaseMcpLease} from './mcp-leases.mjs';
 import {Transform} from 'node:stream';
-import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {isIP} from 'node:net';
@@ -31,11 +31,11 @@ function cookie(value,maxAge) {
   const secure=process.env.NODE_ENV==='production'?'; Secure':'';
   return `${sessionCookie}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
-function mcpReview(tool){
+function mcpReview(tool,token,connection){
   const description=typeof tool.description==='string'?tool.description:'';
   if(description.length>2000||Buffer.byteLength(JSON.stringify(tool.inputSchema))>16384)throw new Error('MCP tool information exceeds review limits');
   const review={name:tool.name,description,inputSchema:tool.inputSchema};
-  return {...review,reviewHash:createHash('sha256').update(JSON.stringify(review)).digest('hex')};
+  return {...review,reviewHash:createHmac('sha256',token).update(JSON.stringify([connection.id,connection.epoch,connection.connection_epoch,review])).digest('hex')};
 }
 function cancelOnDisconnect(reply,controller){
   const onClose=()=>{if(!reply.raw.writableFinished)controller.abort();};
@@ -337,7 +337,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const tools=await client.listTools(controller.signal);
       const current=getConnection();
       if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext||current.epoch!==connection.epoch||current.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(404).send({error:'Connection unavailable'});
-      return {tools:tools.map(mcpReview)};
+      return {tools:tools.map(tool=>mcpReview(tool,token,connection))};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
@@ -373,7 +373,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const tools=await client.listTools(controller.signal);
       const tool=tools.find(tool=>tool.name===body.name);
       if(!tool)return reply.code(404).send({error:'Tool unavailable'});
-      if(mcpReview(tool).reviewHash!==body.reviewHash)return reply.code(409).send({error:'Tool details changed. Discover and review the tool again.'});
+      if(!timingSafeEqual(Buffer.from(mcpReview(tool,token,connection).reviewHash,'hex'),Buffer.from(body.reviewHash,'hex')))return reply.code(409).send({error:'Tool details changed. Discover and review the tool again.'});
       const validation=await validateMcpArguments(tool.inputSchema,body.arguments,controller.signal);
       if(validation==='invalid')return reply.code(422).send({error:'Arguments do not match the tool input schema'});
       if(validation!=='valid')return reply.code(422).send({error:'Tool input schema cannot be safely validated'});
