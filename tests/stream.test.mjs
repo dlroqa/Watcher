@@ -29,3 +29,18 @@ test('a malformed event cancels the remaining stream',async()=>{
   await assert.rejects(readChatStream(source,()=>{}));
   assert.equal(cancelled,true);
 });
+
+
+test('stream parser decodes split UTF-8 and accepts role and usage events',async()=>{
+  const bytes=new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {"choices":[{"delta":{"content":"café"}}]}\n\ndata: {"choices":[],"usage":{"total_tokens":3}}\n\ndata: [DONE]\n\n');
+  const split=bytes.indexOf(0xc3)+1;
+  const input=new ReadableStream({start(controller){controller.enqueue(bytes.slice(0,split));controller.enqueue(bytes.slice(split));controller.close();}});
+  assert.equal(await readChatStream(input,()=>{}),'café');
+});
+
+test('stream parser rejects malformed UTF-8 and sanitized malformed events',async()=>{
+  const malformed=new ReadableStream({start(controller){controller.enqueue(new Uint8Array([0x64,0x61,0x74,0x61,0x3a,0x20,0xff,0x0a,0x0a]));controller.close();}});
+  await assert.rejects(readChatStream(malformed,()=>{}),/invalid UTF-8/);
+  for(const event of ['not-json private-fixture','null','[]'])await assert.rejects(readChatStream(stream([`data: ${event}\n\n`]),()=>{}),error=>/invalid stream event/.test(error.message)&&!error.message.includes('private-fixture'));
+  await assert.rejects(readChatStream(stream(['data: {"choices":[{"delta":{"content":[{"text":"fixture"}]}}]}\n\ndata: [DONE]\n\n']),()=>{}),/unsupported non-text/);
+});

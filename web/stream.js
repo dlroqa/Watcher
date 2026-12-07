@@ -2,12 +2,12 @@
  * @param {(text:string)=>void|Promise<void>} onText
  */
 export async function readChatStream(stream,onText){
-  const reader=stream.getReader(),decoder=new TextDecoder();
+  const reader=stream.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
   let pending='',answer='',complete=false,dataLines=[];
   try {
     while(!complete){
       const {value,done}=await reader.read();
-      pending+=decoder.decode(value||new Uint8Array(),{stream:!done});
+      try{pending+=decoder.decode(value||new Uint8Array(),{stream:!done});}catch{throw new Error('Provider sent invalid UTF-8 in the stream.');}
       while(true){
         const index=pending.search(/[\r\n]/);
         if(index<0||(!done&&pending[index]==='\r'&&index===pending.length-1))break;
@@ -18,9 +18,11 @@ export async function readChatStream(stream,onText){
         const data=dataLines.join('\n');dataLines=[];
         if(!data)continue;
         if(data==='[DONE]'){complete=true;break;}
-        const parsed=JSON.parse(data);
+        let parsed;try{parsed=JSON.parse(data);}catch{throw new Error('Provider sent an invalid stream event.');}
+        if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Provider sent an invalid stream event.');
         if(parsed.error)throw new Error('Provider reported a stream error');
         const content=parsed.choices?.[0]?.delta?.content;
+        if(content!=null&&typeof content!=='string')throw new Error('Provider returned unsupported non-text content.');
         if(typeof content==='string'){answer+=content;await onText(answer);}
       }
       if(done)break;
