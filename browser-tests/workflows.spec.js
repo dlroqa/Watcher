@@ -231,6 +231,8 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Operational snapshot'})).toBeVisible();
   await expect(page.getByText('Local socket: configured · Local embeddings: enabled by operator')).toBeVisible();
+  await expect(page.getByText(/Counted attempts on .* UTC: .* inference · .* MCP tool calls/)).toBeVisible();
+  await expect(page.getByText(/Totals include failed attempts that reached accounting/)).toBeVisible();
   await expect(page.getByText(/CI, live integrations, deployment validation, and production approval are separate checks/)).toBeVisible();
   await page.getByLabel('Provider type').selectOption('local-socket');
   await expect(page.getByText('The operator-configured socket will be used. No API key is sent.')).toBeVisible();
