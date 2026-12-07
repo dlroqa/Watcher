@@ -5,6 +5,7 @@ export function parseChatEvent(data){
   let parsed;try{parsed=JSON.parse(data);}catch{throw new Error('Provider sent an invalid stream event.');}
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Provider sent an invalid stream event.');
   if(parsed.error)throw new Error('Provider reported a stream error');
+  /** @param {unknown} value */
   const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
   if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,issue:null};}
   if(!Array.isArray(parsed.choices))throw new Error('Provider sent an invalid stream event.');
