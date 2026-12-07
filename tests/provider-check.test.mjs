@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -16,6 +16,41 @@ test('synthetic stream check requires complete nonempty bounded output',async()=
   await assert.rejects(checkSyntheticStream(Readable.from(['data: [DONE]\n\n'])),/nonempty|text stream/);
   await assert.rejects(checkSyntheticStream(Readable.from(['data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'])),/text stream/);
   await assert.rejects(checkSyntheticStream(Readable.from(['data: '+ 'x'.repeat(262145)])),/limit/);
+});
+
+test('synthetic checks reject events that chat cannot complete',async()=>{
+  const text='data: {"choices":[{"delta":{"content":"private fixture"}}]}\n\n',done='data: [DONE]\n\n';
+  const rejected=['null','[]','not-json private fixture',JSON.stringify({error:{message:'private fixture'}}),
+    JSON.stringify({choices:[{delta:{content:[{text:'private fixture'}]}}]}),
+    ...['length','content_filter','tool_calls','function_call'].map(finish_reason=>JSON.stringify({choices:[{delta:{},finish_reason}]})),
+    JSON.stringify({choices:[{delta:{tool_calls:[{function:{name:'private fixture'}}]}}]}),
+    JSON.stringify({choices:[{delta:{function_call:{name:'private fixture'}}}]})];
+  for(const event of rejected)await assert.rejects(checkSyntheticStream(Readable.from([text,`data: ${event}\n\n`,done])),error=>!error.message.includes('private fixture'));
+  await checkSyntheticStream(Readable.from([text,'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n','data: {"choices":[],"usage":{"total_tokens":3}}\n\n',done]));
+});
+
+test('older synthetic evidence is not treated as verified under stricter checks',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
+    const oldHash=createHash('sha256').update(JSON.stringify(['provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
+    db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
+    const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
+    assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);
+  }finally{await app.close();}
+});
+
+test('failed synthetic checks do not save verification evidence',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>Readable.from(['data: {"choices":[{"delta":{"content":"private fixture"},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n'])});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    const response=await app.inject({method:'POST',url:'/api/admin/providers/provider/models/model/check',headers,payload:{confirm:true}});
+    assert.equal(response.statusCode,502);assert.doesNotMatch(response.body,/private fixture/);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
+  }finally{await app.close();}
 });
 
 test('a model check cannot record evidence after the provider is disabled',async()=>{

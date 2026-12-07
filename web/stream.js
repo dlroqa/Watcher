@@ -1,3 +1,5 @@
+import {parseChatEvent} from '../packages/core/chat-stream-event.mjs';
+
 /** @param {ReadableStream<Uint8Array>} stream
  * @param {(text:string)=>void|Promise<void>} onText
  */
@@ -18,15 +20,9 @@ export async function readChatStream(stream,onText){
         const data=dataLines.join('\n');dataLines=[];
         if(!data)continue;
         if(data==='[DONE]'){complete=true;break;}
-        let parsed;try{parsed=JSON.parse(data);}catch{throw new Error('Provider sent an invalid stream event.');}
-        if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Provider sent an invalid stream event.');
-        if(parsed.error)throw new Error('Provider reported a stream error');
-        const choice=parsed.choices?.[0],delta=choice?.delta,content=delta?.content;
-        if(content!=null&&typeof content!=='string')throw new Error('Provider returned unsupported non-text content.');
+        const {content,issue}=parseChatEvent(data);
         if(typeof content==='string'){answer+=content;await onText(answer);}
-        if((Array.isArray(delta?.tool_calls)&&delta.tool_calls.length)||delta?.function_call!=null||['tool_calls','function_call'].includes(choice?.finish_reason))throw new Error('Provider requested a tool call; automatic tool execution is not available.');
-        if(choice?.finish_reason==='length')throw new Error('Provider stopped at its output limit; the response is incomplete.');
-        if(choice?.finish_reason==='content_filter')throw new Error('Provider filtered the response; it may be incomplete.');
+        if(issue)throw new Error(issue);
       }
       if(done)break;
     }

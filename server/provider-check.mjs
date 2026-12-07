@@ -1,3 +1,5 @@
+import {parseChatEvent} from '../packages/core/chat-stream-event.mjs';
+
 // A bounded synthetic stream check. Never return or log provider output.
 export async function checkSyntheticStream(stream,signal){
   let bytes=0,pending='',dataLines=[],sawText=false,done=false;
@@ -10,8 +12,8 @@ export async function checkSyntheticStream(stream,signal){
       if(!dataLines.length)continue;
       const data=dataLines.join('\n');dataLines=[];if(!data)continue;
       if(data==='[DONE]'){done=true;break;}
-      const event=JSON.parse(data);if(event?.error)throw new Error('Provider reported an error');
-      if(typeof event?.choices?.[0]?.delta?.content==='string'&&event.choices[0].delta.content.length)sawText=true;
+      const {content,issue}=parseChatEvent(data);if(issue)throw new Error(issue);
+      if(typeof content==='string'&&content.length)sawText=true;
     }
   }
   try{
