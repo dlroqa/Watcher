@@ -1,5 +1,7 @@
 export type Runtime = 'browser' | 'server';
-export interface ConnectorManifest { id: string; version: 1; environment: Runtime; }
+// Operation declarations are unverified metadata and do not authorize execution.
+export interface ConnectorOperation { readonly id: string; readonly description: string; readonly effect: 'read-only' | 'writes' | 'unknown'; }
+export interface ConnectorManifest { readonly id: string; readonly version: 1; readonly environment: Runtime; readonly operations?: readonly ConnectorOperation[]; }
 // Authorization data must be supplied by a trusted host, never directly by a requester.
 // Inputs and outputs cross a bounded JSON serialization boundary.
 // Adapters must honor cancellation; this interface is not a process sandbox.

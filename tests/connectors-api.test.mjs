@@ -23,7 +23,7 @@ test('connector catalog is admin-only and MCP execution is unavailable',async()=
 
 test('trusted connector grants are administrator managed and enforced at execution',async()=>{
   const db=openDatabase(':memory:'),registry=new ConnectorRegistry();
-  registry.register({id:'fixture',version:1,environment:'server'},{execute:async(input,context)=>({input,actor:context.actorId})});
+  registry.register({id:'fixture',version:1,environment:'server',operations:[{id:'lookup',description:'Find fixture',effect:'read-only'}]},{execute:async(input,context)=>({input,actor:context.actorId})});
   registry.register({id:'disabled',version:1,environment:'server'});
   const app=buildApp(db,{connectorRegistry:registry});
   try {
@@ -31,6 +31,9 @@ test('trusted connector grants are administrator managed and enforced at executi
     const adminHeaders={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
     const userToken=issueSession(db,user.id),otherToken=issueSession(db,other.id);
     const userHeaders={cookie:`watcher_session=${userToken}`,'x-watcher-request':'1'};
+    const catalog=await app.inject({method:'GET',url:'/api/admin/connectors',headers:adminHeaders});
+    assert.deepEqual(catalog.json().connectors.find(item=>item.id==='fixture').operations,[{id:'lookup',description:'Find fixture',effect:'read-only'}]);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors',headers:userHeaders})).statusCode,403);
     const url=`/api/admin/connectors/fixture/grants/${user.id}`;
     await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
     assert.equal((await app.inject({method:'PUT',url,headers:userHeaders,payload:{granted:true}})).statusCode,403);

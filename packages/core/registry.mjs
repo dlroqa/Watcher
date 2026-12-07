@@ -1,3 +1,20 @@
+// Manifests are trusted-host declarations, never permission grants or sandbox claims.
+function connectorManifest(value){
+  const validId=id=>typeof id==='string'&&id.length<=64&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['id','version','environment','operations'].includes(key))||!validId(value.id)||value.version!==1||!['browser','server'].includes(value.environment))throw new Error('Invalid connector manifest');
+  const manifest={id:value.id,version:1,environment:value.environment};
+  if(value.operations!==undefined){
+    if(!Array.isArray(value.operations)||value.operations.length>32)throw new Error('Invalid connector operations');
+    const ids=new Set(),operations=[];
+    for(const operation of value.operations){
+      if(!operation||typeof operation!=='object'||Array.isArray(operation)||Object.keys(operation).some(key=>!['id','description','effect'].includes(key))||!validId(operation.id)||ids.has(operation.id)||typeof operation.description!=='string'||!operation.description.trim()||operation.description.length>256||/[\p{Cc}]/u.test(operation.description)||!['read-only','writes','unknown'].includes(operation.effect))throw new Error('Invalid connector operation');
+      ids.add(operation.id);operations.push(Object.freeze({id:operation.id,description:operation.description,effect:operation.effect}));
+    }
+    manifest.operations=Object.freeze(operations);
+  }
+  return Object.freeze(manifest);
+}
+
 export class ConnectorRegistry {
   #entries = new Map();
   #active = 0;
@@ -7,11 +24,11 @@ export class ConnectorRegistry {
     this.#limits={maxConcurrent,timeoutMs,maxInputBytes,maxOutputBytes};
   }
   register(manifest, adapter) {
-    if (!manifest || typeof manifest.id !== 'string' || !/^[a-z0-9-]+$/.test(manifest.id) || !['browser','server'].includes(manifest.environment) || manifest.version !== 1) throw new Error('Invalid connector manifest');
-    if (this.#entries.has(manifest.id)) throw new Error('Duplicate connector');
-    this.#entries.set(manifest.id, {manifest: Object.freeze({...manifest}), adapter, retired:false, active:new Set()});
+    const safeManifest=connectorManifest(manifest);
+    if (this.#entries.has(safeManifest.id)) throw new Error('Duplicate connector');
+    this.#entries.set(safeManifest.id, {manifest:safeManifest, adapter, retired:false, active:new Set()});
   }
-  list() { return [...this.#entries.values()].map(x => ({...x.manifest, available: !x.retired && typeof x.adapter?.execute === 'function'})); }
+  list() { return [...this.#entries.values()].map(x => ({...x.manifest,...(x.manifest.operations?{operations:x.manifest.operations.map(operation=>({...operation}))}:{}),available: !x.retired && typeof x.adapter?.execute === 'function'})); }
   // Retirement is permanent for this registry instance. Running adapters are
   // cancelled cooperatively and retain their slot until they settle.
   retire(id) {

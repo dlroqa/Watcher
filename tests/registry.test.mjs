@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ConnectorRegistry} from '../packages/core/registry.mjs';
 const manifest = {id:'test',version:1,environment:'browser'};
+test('versioned connector manifests validate operations and return detached snapshots',()=>{
+ const r=new ConnectorRegistry(),operation={id:'search-memory',description:'Find notes',effect:'read-only'},source={...manifest,operations:[operation]};
+ r.register(source,{execute:async()=>true});operation.description='changed';source.operations.push({id:'new',description:'New',effect:'writes'});
+ const listed=r.list();assert.deepEqual(listed[0].operations,[{id:'search-memory',description:'Find notes',effect:'read-only'}]);
+ listed[0].operations[0].effect='writes';listed[0].operations.push({id:'extra'});assert.deepEqual(r.list()[0].operations,[{id:'search-memory',description:'Find notes',effect:'read-only'}]);
+ for(const invalid of [
+  {...manifest,version:2},{...manifest,id:'a'.repeat(65)},{...manifest,extra:'unsupported'},
+  {...manifest,operations:'invalid'},{...manifest,operations:Array(33).fill(operation)},
+  {...manifest,operations:[{id:'bad',description:'Line\nbreak',effect:'read-only'}]},
+  {...manifest,operations:[{id:'bad',description:' ',effect:'read-only'}]},
+  {...manifest,operations:[{id:'bad',description:'x'.repeat(257),effect:'read-only'}]},
+  {...manifest,operations:[{id:'bad',description:'Example',effect:'trusted'}]},
+  {...manifest,operations:[{id:'bad',description:'Example',effect:'writes',permissions:[]}]},
+  {...manifest,operations:[operation,operation]}
+ ])assert.throws(()=>new ConnectorRegistry().register(invalid),/Invalid connector/);
+});
+
 test('duplicate registration rejected',()=>{const r=new ConnectorRegistry();r.register(manifest);assert.throws(()=>r.register(manifest));});
 test('unimplemented connector fails closed',async()=>{const r=new ConnectorRegistry();r.register(manifest);await assert.rejects(r.execute('test',{},{}),/unavailable/);});
 test('wrong environment or missing grant rejected',async()=>{const r=new ConnectorRegistry();r.register(manifest,{execute:async()=>1});await assert.rejects(r.execute('test',{}, {actorId:'a',environment:'server',grants:['test']}),/denied/);await assert.rejects(r.execute('test',{}, {actorId:'a',environment:'browser',grants:[]}),/denied/);});
