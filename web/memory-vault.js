@@ -103,6 +103,13 @@ class MemoryVault{
     for(const record of records){let plaintext;try{plaintext=await decrypt(oldKey,this.#account,record.id,record);}catch{throw new Error('Memory could not be decrypted; passphrase unchanged.');}const encrypted=await encrypt(key,this.#account,record.id,plaintext);replacements.push({account:this.#account,id:record.id,...encrypted});}
     const verifier=await encrypt(key,this.#account,'$verifier',encoder.encode('watcher-memory-vault-v1')),metadata={account:this.#account,version:1,salt,iterations:ITERATIONS,...verifier};
     this.#unlocked();await commitRotation(this.#db,this.#account,this.#stamp,records,metadata,replacements);
+    if(!this.#key){
+      // The transaction can commit after lock closes the database and channel.
+      // Announce the change, but never restore a key to the locked instance.
+      const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;
+      channel?.postMessage({type:'changed',account:this.#account});channel?.close();
+      throw new Error('Vault was locked after the passphrase changed; unlock with the new passphrase.');
+    }
     this.#key=key;this.#stamp=safeStamp(metadata);this.#notify();
   }
   async listIds(){

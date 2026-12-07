@@ -61,6 +61,27 @@ test('passphrase rotation preserves records and rejects old-key writes atomicall
   expect(result).toEqual({current:{text:'preserved'},staleWrite:true,staleDelete:true,oldRejected:true,after:{text:'preserved'},missing:null,corruptionRejected:true,good:{text:'safe'}});
 });
 
+test('locking during a committed rotation does not revive the vault key',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
+  await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js');
+    const oldPassword='correct horse battery staple',newPassword='a different long passphrase';
+    const vault=await createMemoryVault('race',oldPassword);await vault.put('one',{text:'preserved'});
+    const other=await unlockMemoryVault('race',oldPassword);let notified;const changed=new Promise(resolve=>{notified=resolve;});other.onChange(notified);
+    const original=IDBObjectStore.prototype.put;let lockedDuringCommit=false,message;
+    IDBObjectStore.prototype.put=function(value,...args){const request=original.call(this,value,...args);if(this.name==='vaults'&&value.account==='race'){lockedDuringCommit=true;vault.lock();}return request;};
+    try{await vault.changePassphrase(newPassword);}catch(error){message=error.message;}finally{IDBObjectStore.prototype.put=original;}
+    let lockedError;try{await vault.listIds();}catch(error){lockedError=error.message;}
+    const notification=await Promise.race([changed.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);other.lock();
+    let oldRejected=false;try{const old=await unlockMemoryVault('race',oldPassword);old.lock();}catch{oldRejected=true;}
+    const reopened=await unlockMemoryVault('race',newPassword),record=await reopened.get('one');reopened.lock();
+    return {lockedDuringCommit,message,lockedError,notification,oldRejected,record};
+  });
+  expect(result).toEqual({lockedDuringCommit:true,message:'Vault was locked after the passphrase changed; unlock with the new passphrase.',lockedError:'Vault is locked',notification:true,oldRejected:true,record:{text:'preserved'}});
+});
+
 test('passphrase rotation aborts if another instance adds, edits or deletes a record',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
