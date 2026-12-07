@@ -173,6 +173,10 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();await expect(page.getByRole('alert')).toContainText('output limit');
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',limited);await page.reload();await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
+  await page.getByLabel('Message').fill('Refusal example');await page.getByRole('button',{name:'Send'}).click();
+  await expect(page.getByText('I cannot help with that.')).toBeVisible();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  await expect(page.getByText('Response incomplete')).toHaveCount(0);await page.reload();await expect(page.getByText('I cannot help with that.')).toBeVisible();
+  await page.getByRole('button',{name:'New conversation'}).click();
   await page.getByLabel('Message').fill('Interrupted example');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Partial response')).toBeVisible();
@@ -224,11 +228,6 @@ test('chat streams, persists locally, exports and stays separated by account',as
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'End all sessions'}).click();
   await expect(page.getByText('All sessions ended. Sign in again.')).toBeVisible();
-});
-test('streamed refusal text is shown and retained as a completed reply',async({page})=>{
-  await login(page,'browseruser');await page.getByLabel('Message').fill('Refusal example');await page.getByRole('button',{name:'Send'}).click();
-  await expect(page.getByText('I cannot help with that.')).toBeVisible();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
-  await expect(page.getByText('Response incomplete')).toHaveCount(0);await page.reload();await expect(page.getByText('I cannot help with that.')).toBeVisible();
 });
 test('a reload recovers a checkpoint from an active response',async({page})=>{
   await login(page,'browseruser');
