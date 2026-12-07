@@ -12,11 +12,19 @@ export function parseModelList(text){
   return [...names];
 }
 
-// Derive only a conventional same-origin route; nonstandard endpoints retain
-// manual registration and are not probed using a guessed destination.
-export function modelDiscoveryEndpoint(endpoint){
+// A configured route must remain a path on the provider's existing origin.
+// Reject URL parsing ambiguities, query strings, fragments, and dot segments.
+export function validDiscoveryPath(path){
+  if(typeof path!=='string'||path.length<1||path.length>1024||!path.startsWith('/')||path.startsWith('//')||/[\\?#\x00-\x20\x7f]/.test(path))return false;
+  try{const base=new URL('https://example.invalid/'),target=new URL(path,base);return target.origin===base.origin&&target.pathname===path&&!target.search&&!target.hash;}catch{return false;}
+}
+
+// Default to the conventional path; an explicit path is administrator-managed.
+export function modelDiscoveryEndpoint(endpoint,path=null){
   const url=new URL(endpoint);
-  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.pathname.endsWith('/chat/completions'))return null;
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)return null;
+  if(path!==null){if(!validDiscoveryPath(path))throw new Error('Invalid discovery path');return new URL(path,url).href;}
+  if(!url.pathname.endsWith('/chat/completions'))return null;
   url.pathname=url.pathname.slice(0,-'/chat/completions'.length)+'/models';
   return url.href;
 }

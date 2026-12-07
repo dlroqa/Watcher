@@ -7,7 +7,7 @@ import {createOpenAIProvider,createLocalProvider,validateProviderDetails as prov
 import {createLocalInferenceTransport} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
-import {validModelId} from './model-discovery.mjs';
+import {validModelId,validDiscoveryPath} from './model-discovery.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog,revokeConnectorGrant,revokeAllConnectorGrants} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
@@ -443,7 +443,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,d.path AS discovery_path,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
   app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local provider endpoint is managed by the operator'});
     const body=request.body;
@@ -469,6 +469,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.output_limit:${request.params.id}`,Date.now());
       db.exec('COMMIT');return {parameter:body.parameter};
     } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.put('/api/admin/providers/:id/discovery-path',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'path')||(body.path!==null&&!validDiscoveryPath(body.path)))return reply.code(400).send({error:'Use an absolute path without a query or fragment'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const provider=db.prepare('SELECT p.id,l.provider_id IS NOT NULL AS is_local FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id WHERE p.id=?').get(request.params.id);
+      if(!provider){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      if(provider.is_local){db.exec('ROLLBACK');return reply.code(409).send({error:'Local discovery path is managed by the operator'});}
+      if(body.path===null)db.prepare('DELETE FROM provider_discovery_options WHERE provider_id=?').run(provider.id);
+      else db.prepare('INSERT INTO provider_discovery_options(provider_id,path) VALUES(?,?) ON CONFLICT(provider_id) DO UPDATE SET path=excluded.path').run(provider.id,body.path);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discovery_path:${provider.id}`,Date.now());
+      db.exec('COMMIT');return {path:body.path};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
@@ -517,13 +531,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
-    const getProvider=()=>db.prepare('SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?').get(request.params.id);
+    const getProvider=()=>db.prepare('SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,d.path AS discovery_path,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?').get(request.params.id);
     const provider=getProvider();
     if(!provider)return reply.code(404).send({error:'Provider not found'});
     if(!provider.enabled||(provider.is_local&&!localTransport))return reply.code(503).send({error:'Provider is disabled or not configured'});
     let endpoint,credential;
     if(!provider.is_local){
-      try{endpoint=inferenceProvider.discoveryEndpoint(provider.endpoint);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
+      try{endpoint=inferenceProvider.discoveryEndpoint(provider.endpoint,provider.discovery_path);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
       if(!endpoint)return reply.code(501).send({error:'Discovery is not supported for this endpoint; add models manually'});
       try{credential=decryptCredential(provider.credential_ciphertext,provider.id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
     }
@@ -536,7 +550,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
-      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,signal:controller.signal});
+      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,discoveryPath:provider.discovery_path,signal:controller.signal});
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
       return {models};
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}

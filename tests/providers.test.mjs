@@ -63,7 +63,7 @@ test('provider discovery rejects restored authorization and configuration change
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),cipher=encryptCredential('fixture-key','provider');
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions',cipher);
-    for(const change of ['role','enabled','credential','endpoint']){
+    for(const change of ['role','enabled','credential','endpoint','discovery']){
       const token=issueSession(db,admin.id),headers={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
       const ready=new Promise(resolve=>{started=resolve;});gate=new Promise(resolve=>{release=resolve;});
       const pending=app.inject({method:'POST',url:'/api/admin/providers/provider/discover',headers,payload:{}});await ready;
@@ -72,6 +72,7 @@ test('provider discovery rejects restored authorization and configuration change
       if(change==='enabled')other.exec("UPDATE providers SET enabled=0 WHERE id='provider'; UPDATE providers SET enabled=1 WHERE id='provider';");
       if(change==='credential'){other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run('temporary','provider');other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(cipher,'provider');}
       if(change==='endpoint')other.exec("UPDATE providers SET endpoint='https://other.example/v1/chat/completions' WHERE id='provider'; UPDATE providers SET endpoint='https://example.com/v1/chat/completions' WHERE id='provider';");
+      if(change==='discovery')other.exec("INSERT INTO provider_discovery_options VALUES('provider','/alternate/models'); DELETE FROM provider_discovery_options WHERE provider_id='provider';");
       other.exec('COMMIT');release();const response=await pending;
       assert.equal(response.statusCode,403,change);assert.doesNotMatch(response.body,/private-fixture/);
     }

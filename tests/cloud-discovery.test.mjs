@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
-import {modelDiscoveryEndpoint,parseModelList} from '../server/model-discovery.mjs';
+import {modelDiscoveryEndpoint,parseModelList,validDiscoveryPath} from '../server/model-discovery.mjs';
 
 test('cloud discovery is administrator initiated and scoped to the configured origin',async()=>{
   const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
@@ -50,5 +50,28 @@ test('malformed provider model lists return a sanitized error code',async()=>{
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
     const response=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers});
     assert.equal(response.statusCode,502);assert.equal(response.json().code,'provider_invalid_response');assert.doesNotMatch(response.body,/private-key/);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+
+test('administrator configures a same-origin discovery path for a nonstandard endpoint',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');let seen;
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async(endpoint,options)=>{seen={endpoint,...options};return ['fixture'];}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id);
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{name:'Cloud',endpoint:'https://example.com:8443/custom/chat',credential:'fixture-key'}}),id=created.json().provider.id,pathUrl=`/api/admin/providers/${id}/discovery-path`,discover=`/api/admin/providers/${id}/discover`;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
+    assert.equal((await app.inject({method:'POST',url:discover,headers:ah})).statusCode,501);
+    assert.equal((await app.inject({method:'PUT',url:pathUrl,headers:uh,payload:{path:'/custom/models'}})).statusCode,403);
+    for(const path of ['https://evil.example/models','//evil.example/models','/\\evil.example/models','/models?key=secret','/models#fragment','/a/../models','/space here','/bad\npath']){
+      assert.equal(validDiscoveryPath(path),false,path);assert.equal((await app.inject({method:'PUT',url:pathUrl,headers:ah,payload:{path}})).statusCode,400,path);
+    }
+    assert.equal((await app.inject({method:'PUT',url:pathUrl,headers:ah,payload:{path:'/custom/models'}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:discover,headers:ah})).statusCode,200);
+    assert.equal(seen.endpoint,'https://example.com:8443/custom/models');assert.equal(seen.credential,'fixture-key');
+    const listed=(await app.inject({method:'GET',url:'/api/admin/providers',headers:ah})).json().providers.find(item=>item.id===id);assert.equal(listed.discovery_path,'/custom/models');
+    assert.equal((await app.inject({method:'PUT',url:pathUrl,headers:ah,payload:{path:null}})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:discover,headers:ah})).statusCode,501);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });

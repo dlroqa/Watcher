@@ -23,8 +23,8 @@ export function createOpenAIProvider(transport,{discover}={}){
     capabilities:Object.freeze({streaming:'declared',modelDiscovery:'declared',healthCheck:'declared'}),
     validateConfiguration:({name,endpoint})=>validateProviderDetails(name,endpoint),
     discoveryEndpoint:modelDiscoveryEndpoint,
-    async discover({endpoint,credential,signal}){
-      const target=modelDiscoveryEndpoint(endpoint);
+    async discover({endpoint,credential,signal,discoveryPath=null}){
+      const target=modelDiscoveryEndpoint(endpoint,discoveryPath);
       if(!target||typeof discover!=='function')throw new ProviderError('unsupported');
       try{return await discover(target,{credential,signal});}catch(error){throw providerFailure(signal,error);}
     },
