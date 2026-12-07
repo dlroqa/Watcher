@@ -35,26 +35,28 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       const contentType=response.headers['content-type']||'';
       const isJson=/^application\/json(?:\s*;|$)/i.test(contentType),isSse=/^text\/event-stream(?:\s*;|$)/i.test(contentType);
       if(!isJson&&!isSse){response.destroy();throw new Error('Invalid MCP content type');}
-      let count=0,text='',result;
+      let count=0,text='',result,dataLines=[];
       const decoder=new TextDecoder('utf-8',{fatal:true});
+      // Parse complete SSE lines, including a CRLF split across network chunks.
+      function parseEvents(final=false){
+        while(true){
+          const index=text.search(/[\r\n]/);if(index<0||(!final&&text[index]==='\r'&&index===text.length-1))break;
+          const line=text.slice(0,index),length=text[index]==='\r'&&text[index+1]==='\n'?2:1;text=text.slice(index+length);
+          if(line){if(line==='data')dataLines.push('');else if(line.startsWith('data:'))dataLines.push(line.slice(5).replace(/^ /,''));continue;}
+          if(!dataLines.length)continue;
+          const data=dataLines.join('\n');dataLines=[];if(!data)continue;
+          let value;try{value=JSON.parse(data);}catch{throw new Error('Invalid MCP event');}
+          if(value&&typeof value==='object'&&value.id===message.id&&('result' in value||'error' in value)){result=value;break;}
+          if(value?.id!==undefined&&value?.method)throw new Error('MCP server requests are not supported');
+        }
+      }
       for await(const chunk of response){
         count+=chunk.length;if(count>maxResponseBytes){response.destroy();throw new Error('MCP response limit exceeded');}
         text+=decoder.decode(chunk,{stream:true});
-        if(isSse){
-          // Normalize all SSE line endings, including CRLF split across chunks.
-          let match;
-          while((match=/\r\n\r\n|\n\n|\r\r|\r\n\n|\n\r\n/.exec(text))){
-            const event=text.slice(0,match.index);text=text.slice(match.index+match[0].length);
-            const data=event.split(/\r\n|\r|\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).replace(/^ /,'')).join('\n');
-            if(!data)continue;
-            let value;try{value=JSON.parse(data);}catch{throw new Error('Invalid MCP event');}
-            if(value&&typeof value==='object'&&value.id===message.id&&('result' in value||'error' in value)){result=value;break;}
-            if(value?.id!==undefined&&value?.method)throw new Error('MCP server requests are not supported');
-          }
-          if(result){response.destroy();break;}
-        }
+        if(isSse){parseEvents();if(result){response.destroy();break;}}
       }
       if(isJson){try{result=JSON.parse(text+decoder.decode());}catch{throw new Error('Invalid MCP JSON');}}
+      else if(!result){text+=decoder.decode();parseEvents(true);}
       if(!result)throw new Error('MCP response ended before result');
       if(message.method==='initialize'&&response.headers['mcp-session-id']!==undefined){
         const id=response.headers['mcp-session-id'];

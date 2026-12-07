@@ -21,6 +21,14 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
       const message=JSON.parse(body);seen.push({url:req.url,method:message.method,headers:req.headers,servername:req.socket.servername});
       if(req.url==='/redirect'){res.writeHead(302,{location:'/target'});res.end();return;}
       if(req.url==='/large'){res.writeHead(200,{'content-type':'application/json'});res.end('x'.repeat(1000));return;}
+      if(req.url.startsWith('/mixed-')){
+        const endings={'/mixed-lf-cr':'\n\r','/mixed-crlf-cr':'\r\n\r','/mixed-cr-crlf':'\r\r\n','/mixed-lf-crlf':'\n\r\n','/mixed-cr-cr':'\r\r'};
+        res.writeHead(200,{'content-type':'text/event-stream'});
+        const fragments=[': keepalive\r','\n\r','\n','data: {"jsonrpc":"2.0",\r','\n',`data: "id":${message.id},"result":{"ok":true}}`,...endings[req.url]];
+        for(const fragment of fragments){res.write(fragment);await new Promise(resolve=>setImmediate(resolve));}res.end();return;
+      }
+      if(req.url==='/sse-server-request'){res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: {"jsonrpc":"2.0","id":99,"method":"unexpected"}\n\n');return;}
+      if(req.url==='/sse-invalid-utf8'){res.writeHead(200,{'content-type':'text/event-stream'});res.end(Buffer.from([0x64,0x61,0x74,0x61,0x3a,0x20,0xff,0x0a,0x0a]));return;}
       if(req.url==='/slow'){return;}
       if(message.method==='notifications/initialized'){res.writeHead(202);res.end();return;}
       if(message.method==='initialize'){
@@ -40,6 +48,12 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
     assert.equal(seen[1].headers['mcp-session-id'],'test-session');assert.equal(seen[2].headers['mcp-protocol-version'],'2025-11-25');
     await client.close();assert.deepEqual(closed,{session:'test-session',version:'2025-11-25',authorization:'Bearer fixture-secret'});
     const message={jsonrpc:'2.0',id:1,method:'initialize'};
+    for(const ending of ['lf-cr','crlf-cr','cr-crlf','lf-crlf','cr-cr']){
+      const result=await createMcpTransport(`https://mcp.test:${port}/mixed-${ending}`,{},deps).request(message);
+      assert.deepEqual(result,{jsonrpc:'2.0',id:1,result:{ok:true}},ending);
+    }
+    await assert.rejects(createMcpTransport(`https://mcp.test:${port}/sse-server-request`,{},deps).request(message),/server requests are not supported/);
+    await assert.rejects(createMcpTransport(`https://mcp.test:${port}/sse-invalid-utf8`,{},deps).request(message),/encoded data|encoding|utf-8/i);
     await assert.rejects(createMcpTransport(`https://mcp.test:${port}/redirect`,{},deps).request(message),/HTTP 302/);
     assert.equal(seen.some(item=>item.url==='/target'),false);
     await assert.rejects(createMcpTransport(`https://mcp.test:${port}/large`,{maxResponseBytes:100},deps).request(message),/limit exceeded/);
