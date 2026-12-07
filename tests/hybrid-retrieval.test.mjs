@@ -16,6 +16,18 @@ test('hybrid retrieval combines keyword and semantic ranks within the requested 
   assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'red garden'}).map(x=>x.id),['both','words']);
   assert.deepEqual(hybridRetrieve({documents,scope:'alice',query:'',embedding:[1,0],embeddingModel:'fixture-v1',limit:1}).map(x=>x.id),['both']);
 });
+test('optional match details expose only qualifying signals without changing rank',()=>{
+  const input={documents,scope:'alice',query:'red garden',embedding:[1,0],embeddingModel:'fixture-v1'};
+  const original=hybridRetrieve(input),detailed=hybridRetrieve({...input,includeDetails:true});
+  assert.deepEqual(detailed.map(({id,score})=>({id,score})),original);
+  assert.equal(detailed[0].keywordCoverage,1);assert.equal(detailed[0].semanticSimilarity,1);
+  const words=detailed.find(item=>item.id==='words'),meaning=detailed.find(item=>item.id==='meaning');
+  assert.equal(words.keywordCoverage,1);assert.equal(words.semanticSimilarity,null);assert.equal(meaning.keywordCoverage,null);assert.ok(meaning.semanticSimilarity>0.9);
+  const filtered=hybridRetrieve({...input,includeDetails:true,minSemanticScore:1});assert.deepEqual(filtered.map(item=>item.id),['both','words']);
+  assert.equal(filtered.find(item=>item.id==='words').semanticSimilarity,null);
+  assert.throws(()=>hybridRetrieve({...input,includeDetails:'yes'}),/detail option/);
+});
+
 test('retrieval rejects malformed matching vectors and duplicate scoped IDs',()=>{
   const base={scope:'alice',query:'red',embedding:[1,0],embeddingModel:'fixture-v1'};
   assert.throws(()=>hybridRetrieve({...base,documents:[{id:'x',scope:'alice',text:'red',embeddingModel:'fixture-v1',embedding:[1]}]}),/embedding/);

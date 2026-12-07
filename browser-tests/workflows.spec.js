@@ -100,6 +100,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Minimum keyword coverage (optional)').fill('1');
   await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();expect(embeddingRequests).toBe(2);
+  await expect(page.getByText('Matching signals: semantic similarity 1.000')).toBeVisible();
   await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
   expect(sentTexts[0]).toBe('search_document: A private saved fact');
   expect(sentTexts[1]).toBe('search_query: meaning');

@@ -10,6 +10,13 @@ test('a scoped index combines semantic and keyword matches and can be disposed',
   assert.deepEqual((await index.search('garden')).map(x=>x.id),['a','b']);
   index.dispose();assert.equal(index.size,0);await assert.rejects(index.search('garden'),/disposed/);
 });
+test('semantic index optionally returns qualifying signal details',async()=>{
+  const index=await buildSemanticIndex({scope:'a',adapter,documents:[{id:'a',text:'garden notes'},{id:'b',text:'plants outside'}]});
+  const basic=await index.search('garden'),detailed=await index.search('garden',{includeDetails:true});
+  assert.deepEqual(detailed.map(({id,score})=>({id,score})),basic);
+  assert.equal(detailed[0].keywordCoverage,1);assert.equal(detailed[0].semanticSimilarity,1);assert.equal(detailed[1].keywordCoverage,null);assert.ok(detailed[1].semanticSimilarity>0.9);
+  await assert.rejects(index.search('garden',{includeDetails:'yes'}),/detail option/);index.dispose();
+});
 test('index validates vectors, document identities and cancellation',async()=>{
   await assert.rejects(buildSemanticIndex({scope:'a',adapter,documents:[{id:'x',text:'garden'},{id:'x',text:'plants'}]}),/document/);
   await assert.rejects(buildSemanticIndex({scope:'a',adapter:{...adapter,embed:async()=>[0,0]},documents:[{id:'x',text:'garden'}]}),/embedding/);
