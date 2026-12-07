@@ -12,7 +12,7 @@ export function rotateProviderKey(db,oldKey,newKey){
   try {
     assertSupportedSchema(db);
     const hasLocal=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_providers'").get();
-    const providers=db.prepare(hasLocal?'SELECT p.id,p.credential_ciphertext FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id WHERE l.provider_id IS NULL':'SELECT id,credential_ciphertext FROM providers').all();
+    const providers=db.prepare(hasLocal?"SELECT p.id,p.credential_ciphertext FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id WHERE l.provider_id IS NULL AND p.credential_ciphertext<>''":"SELECT id,credential_ciphertext FROM providers WHERE credential_ciphertext<>''").all();
     const update=db.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?');
     for(const provider of providers){
       const plaintext=decryptCredential(provider.credential_ciphertext,provider.id,oldKey);

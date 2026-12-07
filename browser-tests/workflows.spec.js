@@ -348,6 +348,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Model streaming check passed.')).toBeVisible();
   await cloudCard.getByText('Declared capabilities for test-model').click();
   await expect(cloudCard.getByText(/Streaming chat passed a synthetic check/)).toBeVisible();
+  await expect(cloudCard.getByText('API key configured')).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await cloudCard.getByRole('button',{name:'Remove key'}).click();
+  await expect(page.getByText('Credential removed.')).toBeVisible();await expect(cloudCard.getByText('No API key configured')).toBeVisible();
+  await page.getByLabel('New credential for Test provider').fill('browser-test-key');await cloudCard.getByRole('button',{name:'Replace key'}).click();
+  await expect(page.getByText('Credential replaced.')).toBeVisible();await expect(cloudCard.getByText('API key configured')).toBeVisible();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Disable model'}).click();
   await expect(page.getByText('Model disabled.')).toBeVisible();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Enable model'}).click();

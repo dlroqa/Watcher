@@ -32,6 +32,7 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
     const response=await openProviderStream(endpoint,{body:{stream:true},credential:'test-secret'},deps);
     let output='';for await(const chunk of response)output+=chunk;
     assert.match(output,/\[DONE\]/);assert.deepEqual(received,{host:`provider.test:${port}`,authorization:'Bearer test-secret',servername:'provider.test'});
+    const anonymous=await openProviderStream(endpoint,{body:{stream:true}},deps);for await(const _chunk of anonymous){}assert.equal(received.authorization,undefined);
     await assert.rejects(openProviderStream(`https://provider.test:${port}/redirect`,{body:{},credential:'test-secret'},deps),/HTTP 302/);
     assert.equal(redirected,0);
     await assert.rejects(openProviderStream(`https://other.test:${port}/chat`,{body:{},credential:'test-secret'},deps),/certificate|hostname|altname/i);
@@ -73,6 +74,7 @@ test('model discovery pins TLS, limits responses and never follows redirects',as
     server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port,deps={ca,resolveEndpoint:async endpoint=>({url:new URL(endpoint),address:'127.0.0.1'})};
     assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key'},deps),['fixture']);
     assert.deepEqual(seen,{method:'GET',authorization:'Bearer fixture-key',servername:'provider.test'});
+    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{},deps),['fixture']);assert.equal(seen.authorization,undefined);
     await assert.rejects(openProviderModels(`https://provider.test:${port}/redirect`,{credential:'fixture-key'},deps));assert.equal(redirects,0);
     await assert.rejects(openProviderModels(`https://provider.test:${port}/large`,{credential:'fixture-key'},deps),/limit/);
     await assert.rejects(openProviderModels(`https://other.test:${port}/v1/models`,{credential:'fixture-key'},deps),/certificate|hostname|altname/i);

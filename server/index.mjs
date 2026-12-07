@@ -475,7 +475,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,d.path AS discovery_path,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,p.credential_ciphertext<>'' AS has_credential,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,d.path AS discovery_path,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
   app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local provider endpoint is managed by the operator'});
     const body=request.body;
@@ -538,7 +538,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!config||config.provider_id!==request.params.id)return reply.code(404).send({error:'Model not found'});
     if(!config.model_enabled||!config.provider_enabled||(config.is_local&&!localProvider))return reply.code(503).send({error:'Model or provider is disabled or unavailable'});
     if(config.output_limit_parameter==='none')return reply.code(400).send({error:'Configure an output limit before testing this provider'});
-    let credential;if(!config.is_local)try{credential=decryptCredential(config.credential_ciphertext,config.provider_id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
+    let credential;if(!config.is_local&&config.credential_ciphertext)try{credential=decryptCredential(config.credential_ciphertext,config.provider_id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
     const retry=consumeAuthAttempt(db,'provider-model-check',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many model checks; try again later'});
     const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
@@ -571,7 +571,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!provider.is_local){
       try{endpoint=inferenceProvider.discoveryEndpoint(provider.endpoint,provider.discovery_path);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
       if(!endpoint)return reply.code(501).send({error:'Discovery is not supported for this endpoint; add models manually'});
-      try{credential=decryptCredential(provider.credential_ciphertext,provider.id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
+      try{if(provider.credential_ciphertext)credential=decryptCredential(provider.credential_ciphertext,provider.id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
     }
     const retry=consumeAuthAttempt(db,'provider-model-discovery',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many discovery requests; try again later'});
@@ -700,7 +700,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
-    else try {credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
+    else try {if(selected.credential_ciphertext)credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
     const day=new Date().toISOString().slice(0,10);
     const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
@@ -743,11 +743,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }
     if(request.body?.type!==undefined&&request.body.type!=='openai-compatible')return reply.code(400).send({error:'Invalid provider type'});
     const {name,endpoint,credential}=request.body||{};
-    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid provider'});
+    if(credential!==undefined&&credential!==null&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential)))return reply.code(400).send({error:'Invalid provider'});
     let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
     const id=randomUUID();
-    let ciphertext;
-    try {ciphertext=encryptCredential(credential,id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    let ciphertext='';
+    if(credential!=null)try {ciphertext=encryptCredential(credential,id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('INSERT INTO providers(id,name,endpoint,credential_ciphertext,enabled) VALUES(?,?,?,?,0)').run(id,details.name,details.endpoint,ciphertext);
@@ -758,12 +758,12 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local providers do not use credentials'});
-    const credential=request.body?.credential;
-    if(typeof credential!=='string'||!credential||credential.length>4096) return reply.code(400).send({error:'Invalid credential'});
+    const body=request.body,credential=body?.credential;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(credential!==null&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential))))return reply.code(400).send({error:'Invalid credential'});
     const provider=db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id);
     if(!provider) return reply.code(404).send({error:'Provider not found'});
-    let ciphertext;
-    try {ciphertext=encryptCredential(credential,provider.id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
+    let ciphertext='';
+    if(credential!==null)try {ciphertext=encryptCredential(credential,provider.id);} catch {return reply.code(503).send({error:'Credential encryption is not configured'});}
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(ciphertext,provider.id);

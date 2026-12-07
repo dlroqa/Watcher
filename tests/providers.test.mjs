@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {Readable} from 'node:stream';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -44,7 +45,7 @@ test('provider configuration requires an admin and never returns credentials',as
     assert.equal(response.statusCode,200);assert.equal(response.json().provider.enabled,0);assert.ok(!response.body.includes(payload.credential));
     assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext,stored);
     response=await app.inject({method:'GET',url:'/api/admin/providers',headers});
-    assert.ok(!response.body.includes('credential')); assert.ok(!response.body.includes(payload.credential));
+    assert.ok(!response.body.includes('credential_ciphertext')); assert.ok(!response.body.includes(payload.credential));
     const epoch=response.json().providers.find(provider=>provider.id===id).config_epoch;assert.ok(Number.isInteger(epoch));
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'replacement'}})).statusCode,204);
     assert.ok((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers.find(provider=>provider.id===id).config_epoch>epoch);
@@ -106,4 +107,27 @@ test('manual model registration rejects control characters while preserving prov
     }
     assert.equal(db.prepare('SELECT count(*) AS n FROM models').get().n,3);
   }finally{await app.close();}
+});
+
+
+test('HTTPS providers can be configured without a credential and later add or remove one',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;delete process.env.WATCHER_SECRET_KEY;let seenDiscovery,seenStream;
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async(_url,options)=>{seenDiscovery=options;return ['fixture'];},providerStream:async(_url,options)=>{seenStream=options;return Readable.from(['data: [DONE]\n\n']);}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'No key',endpoint:'https://example.com/v1/chat/completions'}});assert.equal(created.statusCode,201);const id=created.json().provider.id;
+    const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers,payload:{model:'fixture'}}),model=registered.json().model.id;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers,payload:{}})).statusCode,200);assert.equal(seenDiscovery.credential,undefined);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'fixture'}]}})).statusCode,200);assert.equal(seenStream.credential,undefined);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers[0].has_credential,0);
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'fixture-key'}})).statusCode,503);
+    process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'fixture-key'}})).statusCode,204);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers[0].has_credential,1);
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers,payload:{}})).statusCode,200);assert.equal(seenDiscovery.credential,'fixture-key');
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:null}})).statusCode,204);
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers,payload:{}})).statusCode,200);assert.equal(seenDiscovery.credential,undefined);
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'bad\nkey'}})).statusCode,400);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });

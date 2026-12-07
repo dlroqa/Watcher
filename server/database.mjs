@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=23;
+export const CURRENT_SCHEMA_VERSION=24;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -160,6 +160,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(21);
   INSERT OR IGNORE INTO schema_migrations VALUES(22);
   INSERT OR IGNORE INTO schema_migrations VALUES(23);
+  INSERT OR IGNORE INTO schema_migrations VALUES(24);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
