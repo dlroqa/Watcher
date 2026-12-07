@@ -22,17 +22,18 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
   return {
     get size(){return indexed.length;},
     dispose(){disposed=true;activeSearch?.abort();indexed.length=0;},
-    async search(query,{limit=10,minSemanticScore=0,signal:searchSignal}={}){
+    async search(query,{limit=10,minSemanticScore=0,minKeywordCoverage=0,signal:searchSignal}={}){
       checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
       if(typeof query!=='string'||!query.trim()||query.length>MAX_QUERY)throw new Error('Invalid semantic query');
       if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
+      if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
       if(busy)throw new Error('Semantic search already running');busy=true;
       const controller=new AbortController(),cancel=()=>controller.abort();activeSearch=controller;
       searchSignal?.addEventListener('abort',cancel,{once:true});
       try{
         const embedding=checkVector(await embed(query,{purpose:'query',signal:controller.signal}),dimensions);
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
-        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,minSemanticScore,signal:controller.signal});
+        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,signal:controller.signal});
       }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}
     }
   };

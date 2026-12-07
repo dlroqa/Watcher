@@ -51,3 +51,12 @@ test('optional semantic threshold filters cosine matches without suppressing key
   assert.ok(hybridRetrieve(base).some(item=>item.id==='weak'));
   for(const minSemanticScore of [-0.1,1.1,NaN,'0.5'])assert.throws(()=>hybridRetrieve({...base,minSemanticScore}),/threshold/);
 });
+
+
+test('keyword coverage filters lexical candidates independently of semantic matches',()=>{
+  const docs=[{id:'partial',scope:'a',text:'garden',embeddingModel:'m',embedding:[0,1]},{id:'full',scope:'a',text:'garden report',embeddingModel:'m',embedding:[0,1]},{id:'semantic',scope:'a',text:'unrelated',embeddingModel:'m',embedding:[1,0]}];
+  const base={documents:docs,scope:'a',query:'garden report',embedding:[1,0],embeddingModel:'m'};
+  assert.deepEqual(hybridRetrieve({...base,minKeywordCoverage:0.75}).map(item=>item.id).sort(),['full','semantic']);
+  assert.ok(hybridRetrieve(base).some(item=>item.id==='partial'));
+  for(const minKeywordCoverage of [-0.1,1.1,NaN,'0.5'])assert.throws(()=>hybridRetrieve({...base,minKeywordCoverage}),/coverage/);
+});

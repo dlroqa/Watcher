@@ -10,9 +10,10 @@ function vector(value,dimension){
 function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
-export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,minSemanticScore=0,signal}={}){
+export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,minSemanticScore=0,minKeywordCoverage=0,signal}={}){
   if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid retrieval request');
   if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
+  if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');
   if(signal?.aborted)throw new Error('Retrieval cancelled');
   const terms=tokens(query),hasEmbedding=embedding!==undefined;
@@ -27,7 +28,7 @@ export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,l
     seen.add(doc.id);
     const words=new Set(tokens(doc.text));
     const lexical=terms.filter(term=>words.has(term)).length;
-    if(lexical)keyword.push({id:doc.id,score:lexical/terms.length});
+    if(lexical&&lexical/terms.length>=minKeywordCoverage)keyword.push({id:doc.id,score:lexical/terms.length});
     if(hasEmbedding&&doc.embeddingModel===embeddingModel&&doc.embedding!==undefined){
       const norm=vector(doc.embedding,embedding.length);
       if(!norm)throw new Error('Invalid document embedding');

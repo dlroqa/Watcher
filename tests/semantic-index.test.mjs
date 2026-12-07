@@ -52,6 +52,7 @@ test('search cancellation is forwarded and a subsequent search can run',async()=
 test('semantic threshold is validated before embedding and applied to search',async()=>{
   let queries=0;const local={...adapter,embed:async(text,options)=>{if(options.purpose==='query')queries++;return text==='weak'?[0.5,0.8660254]:[1,0];}};
   const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'weak',text:'weak'},{id:'strong',text:'strong'}]});
-  await assert.rejects(index.search('query',{minSemanticScore:2}),/threshold/);assert.equal(queries,0);
-  assert.deepEqual((await index.search('query',{minSemanticScore:0.8})).map(item=>item.id),['strong']);assert.equal(queries,1);index.dispose();
+  await assert.rejects(index.search('query',{minSemanticScore:2}),/threshold/);await assert.rejects(index.search('query',{minKeywordCoverage:2}),/coverage/);assert.equal(queries,0);
+  assert.deepEqual((await index.search('query',{minSemanticScore:0.8})).map(item=>item.id),['strong']);assert.equal(queries,1);
+  assert.deepEqual((await index.search('weak query',{minSemanticScore:0.8,minKeywordCoverage:1})).map(item=>item.id),['strong']);assert.equal(queries,2);index.dispose();
 });

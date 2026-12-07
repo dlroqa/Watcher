@@ -86,6 +86,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect(page.getByRole('alert')).toContainText('between 0 and 1');expect(embeddingRequests).toBe(1);
   await page.getByLabel('Minimum semantic similarity (optional)').fill('1');
+  await page.getByLabel('Minimum keyword coverage (optional)').fill('-0.1');await page.getByRole('button',{name:'Search with semantic index'}).click();
+  await expect(page.getByRole('alert')).toContainText('Minimum keyword coverage');expect(embeddingRequests).toBe(1);
+  await page.getByLabel('Minimum keyword coverage (optional)').fill('1');
   await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();expect(embeddingRequests).toBe(2);
   await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
