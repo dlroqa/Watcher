@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {request} from 'node:http';
 import {PassThrough} from 'node:stream';
 import {Readable} from 'node:stream';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {encryptCredential} from '../server/secrets.mjs';
@@ -105,7 +105,7 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
   for(const mode of ['session','grant','credential']){
     const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
     const db=openDatabase(':memory:');let onStarted,onAborted,onClosed;
-    const started=new Promise(resolve=>{onStarted=resolve;}),aborted=new Promise(resolve=>{onAborted=resolve;}),closed=new Promise(resolve=>{onClosed=resolve;});
+    const started=new Promise(resolve=>{onStarted=resolve;}),aborted=new Promise(resolve=>{onAborted=resolve;});
     const tool={name:'demo',inputSchema:{type:'object'}};
     const mcpTransportFactory=()=>({request:async(message,{signal})=>{
       if(message.method==='tools/call'){
@@ -116,7 +116,7 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
       }
       const result=message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[tool]};
       return {jsonrpc:'2.0',id:message.id,result};
-    },notify:async()=>{},close:async()=>onClosed()});
+    },notify:async()=>{},close:async()=>onClosed?.()});
     const app=buildApp(db,{mcpTransportFactory});
     try{
       const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
@@ -124,7 +124,8 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
       db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('mcp','Fixture','https://example.com/mcp');
       db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('mcp',user.id,admin.id,Date.now());
       await app.listen({host:'127.0.0.1',port:0});
-      const reviewHash=createHash('sha256').update(JSON.stringify({name:'demo',description:'',inputSchema:tool.inputSchema})).digest('hex');
+      const reviewed=await app.inject({method:'POST',url:'/api/mcp-connections/mcp/tools',headers:{cookie:`watcher_session=${session}`,'x-watcher-request':'1'},payload:{}});
+      assert.equal(reviewed.statusCode,200);const reviewHash=reviewed.json().tools[0].reviewHash,closed=new Promise(resolve=>{onClosed=resolve;});
       const body=JSON.stringify({name:'demo',arguments:{},reviewHash});
       const req=request({host:'127.0.0.1',port:app.server.address().port,path:'/api/mcp-connections/mcp/call',method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1','content-length':Buffer.byteLength(body)}},response=>response.resume());
       req.on('error',()=>{});req.end(body);await started;
