@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+
+test('MCP approvals bind arguments and security state, expire and cannot be replayed',async()=>{
+  let calls=0;const tool={name:'fixture',description:'Synthetic',inputSchema:{type:'object'}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'ok'}]}};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    for(const id of ['first','second']){db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run(id,id,'https://example.com/mcp');for(const actor of [user,other])db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run(id,actor.id,admin.id,Date.now());}
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),one=headers(user.id),secondSession=headers(user.id),otherHeaders=headers(other.id);
+    const discovery=await app.inject({method:'POST',url:'/api/mcp-connections/first/tools',headers:one,payload:{}});assert.equal(discovery.statusCode,200);
+    const details={name:'fixture',arguments:{private:'private-argument'},reviewHash:discovery.json().tools[0].reviewHash};
+    const approve=async()=>{const response=await app.inject({method:'POST',url:'/api/mcp-connections/first/approvals',headers:one,payload:details});assert.equal(response.statusCode,201);return response.json().approval;};
+    const invoke=(approval,headers=one,id='first',payload=details)=>app.inject({method:'POST',url:`/api/mcp-connections/${id}/call`,headers,payload:{...payload,approval}});
+    assert.equal((await app.inject({method:'POST',url:'/api/mcp-connections/first/call',headers:one,payload:details})).statusCode,400);
+    let ticket=await approve();const stored=JSON.stringify(db.prepare('SELECT * FROM mcp_approvals').all());assert.doesNotMatch(stored,/private-argument/);assert.equal(stored.includes(ticket),false);
+    assert.equal((await invoke(ticket,secondSession)).statusCode,409);assert.equal((await invoke(ticket,otherHeaders)).statusCode,409);assert.equal((await invoke(ticket,one,'second')).statusCode,409);
+    assert.equal((await invoke(ticket,one,'first',{...details,arguments:{private:'changed'}})).statusCode,409);
+    assert.equal((await invoke(ticket)).statusCode,409);
+    ticket=await approve();const concurrent=await Promise.all([invoke(ticket),invoke(ticket)]);assert.deepEqual(concurrent.map(response=>response.statusCode).sort(),[200,409]);assert.equal(calls,1);
+    ticket=await approve();db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('first',user.id);db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('first',user.id,admin.id,Date.now());
+    assert.equal((await invoke(ticket)).statusCode,409);assert.equal(calls,1);
+    ticket=await approve();db.prepare('UPDATE mcp_approvals SET expires_at=0').run();assert.equal((await invoke(ticket)).statusCode,409);assert.equal(calls,1);
+    for(let i=0;i<10;i++)await approve();
+    assert.equal((await app.inject({method:'POST',url:'/api/mcp-connections/first/approvals',headers:one,payload:details})).statusCode,429);
+  }finally{await app.close();}
+});

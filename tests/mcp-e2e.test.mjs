@@ -39,6 +39,8 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     const review=(await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}})).json().tools[0];
     seen.length=0;closedSessions=0;
     const payload={name:'lookup',arguments:{query:'example'},reviewHash:review.reviewHash};
+    async function approve(){const result=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/approvals`,headers:userHeaders,payload:{name:payload.name,arguments:payload.arguments,reviewHash:payload.reviewHash}});assert.equal(result.statusCode,201);payload.approval=result.json().approval;}
+    await approve();
     const success=await app.inject({method:'POST',url:call,headers:userHeaders,payload});
     assert.equal(success.statusCode,200);assert.equal(success.json().result.content[0].text,'fixture result');
     assert.deepEqual(seen.map(item=>item.method),['initialize','notifications/initialized','tools/list','tools/call']);
@@ -47,7 +49,7 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     assert.deepEqual(seen.at(-1).params,{name:'lookup',arguments:{query:'example'}});
     assert.equal(closedSessions,1);
     pauseList=true;const waiting=new Promise(resolve=>{notifyList=resolve;});
-    const pending=app.inject({method:'POST',url:call,headers:userHeaders,payload});
+    await approve();const pending=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waiting;
     assert.equal((await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
     const firstCleanup=new Promise(resolve=>{notifyClosed=resolve;});
@@ -57,7 +59,7 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
     await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
     pauseList=false;payload.reviewHash=(await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}})).json().tools[0].reviewHash;pauseList=true;
-    const waitingAgain=new Promise(resolve=>{notifyList=resolve;});
+    await approve();const waitingAgain=new Promise(resolve=>{notifyList=resolve;});
     const pendingAgain=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waitingAgain;
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/mcp-connections/${id}/credential`,headers:adminHeaders,payload:{credential:'replacement-key'}})).statusCode,204);

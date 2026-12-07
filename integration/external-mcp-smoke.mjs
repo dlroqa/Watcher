@@ -24,7 +24,9 @@ try{
   assert.equal(discovery.statusCode,200,`User discovery returned HTTP ${discovery.statusCode}`);
   const tool=discovery.json().tools.find(item=>item.name==='search_cloudflare_documentation');
   assert.ok(tool,'Documentation search tool unavailable');
-  const called=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/call`,headers:userHeaders,payload:{name:tool.name,arguments:{query:'Cloudflare Workers documentation'},reviewHash:tool.reviewHash}});
+  const details={name:tool.name,arguments:{query:'Cloudflare Workers documentation'},reviewHash:tool.reviewHash};
+  const approved=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/approvals`,headers:userHeaders,payload:details});assert.equal(approved.statusCode,201);
+  const called=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/call`,headers:userHeaders,payload:{...details,approval:approved.json().approval}});
   assert.equal(called.statusCode,200,`Tool call returned HTTP ${called.statusCode}: ${called.json().error||'unknown error'}`);
   const result=called.json().result;
   assert.notEqual(result.isError,true,'External documentation search returned an error');

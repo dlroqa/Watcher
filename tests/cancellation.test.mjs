@@ -126,7 +126,8 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
       await app.listen({host:'127.0.0.1',port:0});
       const reviewed=await app.inject({method:'POST',url:'/api/mcp-connections/mcp/tools',headers:{cookie:`watcher_session=${session}`,'x-watcher-request':'1'},payload:{}});
       assert.equal(reviewed.statusCode,200);const reviewHash=reviewed.json().tools[0].reviewHash,closed=new Promise(resolve=>{onClosed=resolve;});
-      const body=JSON.stringify({name:'demo',arguments:{},reviewHash});
+      const details={name:'demo',arguments:{},reviewHash},approval=await app.inject({method:'POST',url:'/api/mcp-connections/mcp/approvals',headers:{cookie:`watcher_session=${session}`,'x-watcher-request':'1'},payload:details});assert.equal(approval.statusCode,201);
+      const body=JSON.stringify({...details,approval:approval.json().approval});
       const req=request({host:'127.0.0.1',port:app.server.address().port,path:'/api/mcp-connections/mcp/call',method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1','content-length':Buffer.byteLength(body)}},response=>response.resume());
       req.on('error',()=>{});req.end(body);await started;
       const headers={cookie:`watcher_session=${adminSession}`,'x-watcher-request':'1'};

@@ -37,6 +37,13 @@ function mcpReview(tool,token,connection){
   const review={name:tool.name,description,inputSchema:tool.inputSchema};
   return {...review,reviewHash:createHmac('sha256',token).update(JSON.stringify([connection.id,connection.epoch,connection.connection_epoch,review])).digest('hex')};
 }
+function validMcpCall(body,withApproval){
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments','reviewHash',...(withApproval?['approval']:[])].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||typeof body.reviewHash!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewHash)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return false;
+  return !withApproval||(typeof body.approval==='string'&&/^[a-f0-9]{64}$/.test(body.approval));
+}
+function approvalContext(ticket,token,connection,body){
+  return createHmac('sha256',ticket).update(JSON.stringify([token,connection.id,connection.epoch,connection.connection_epoch,body.name,body.reviewHash,body.arguments])).digest('hex');
+}
 function cancelOnDisconnect(reply,controller){
   const onClose=()=>{if(!reply.raw.writableFinished)controller.abort();};
   reply.raw.once('close',onClose);
@@ -341,12 +348,28 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
     finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}
   });
+  app.post('/api/mcp-connections/:id/approvals',async(request,reply)=>{
+    const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
+    if(!validMcpCall(request.body,false))return reply.code(400).send({error:'Invalid approval request'});
+    const now=Date.now(),ticket=randomBytes(32).toString('hex'),tokenHash=createHash('sha256').update(ticket).digest('hex'),sessionHash=createHash('sha256').update(token).digest('hex');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const connection=db.prepare('SELECT c.id,COALESCE(e.epoch,0) AS epoch,COALESCE(ce.epoch,0) AS connection_epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id LEFT JOIN mcp_connection_epochs ce ON ce.connection_id=c.id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
+      if(!connection||sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection unavailable'});}
+      db.prepare('DELETE FROM mcp_approvals WHERE expires_at<=?').run(now);
+      if(db.prepare('SELECT count(*) AS n FROM mcp_approvals WHERE user_id=?').get(user.id).n>=10||db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n>=10000){db.exec('COMMIT');return reply.code(429).send({error:'Too many pending approvals; try again shortly'});}
+      db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run(tokenHash,user.id,sessionHash,connection.id,approvalContext(ticket,token,connection,request.body),now+120000);
+      db.exec('COMMIT');return reply.code(201).send({approval:ticket,expiresAt:now+120000});
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.post('/api/mcp-connections/:id/call',async(request,reply)=>{
     const token=cookies(request.headers.cookie)[sessionCookie],user=sessionUser(db,token);
     if(!user)return reply.code(401).send({error:'Authentication required'});
     if(request.headers['x-watcher-request']!=='1')return reply.code(403).send({error:'Request header required'});
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['name','arguments','reviewHash'].includes(k))||typeof body.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(body.name)||typeof body.reviewHash!=='string'||!/^[a-f0-9]{64}$/.test(body.reviewHash)||!body.arguments||typeof body.arguments!=='object'||Array.isArray(body.arguments)||Buffer.byteLength(JSON.stringify(body.arguments))>16384)return reply.code(400).send({error:'Invalid tool call'});
+    if(!validMcpCall(body,true))return reply.code(400).send({error:'Invalid tool call or approval'});
     const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch,COALESCE(ce.epoch,0) AS connection_epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id LEFT JOIN mcp_connection_epochs ce ON ce.connection_id=c.id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
@@ -355,6 +378,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const day=new Date().toISOString().slice(0,10);
     db.exec('BEGIN IMMEDIATE');
     try{
+      const current=getConnection();
+      if(!current||current.epoch!==connection.epoch||current.connection_epoch!==connection.connection_epoch||sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection unavailable'});}
+      const ticketHash=createHash('sha256').update(body.approval).digest('hex'),sessionHash=createHash('sha256').update(token).digest('hex');
+      const approval=db.prepare('DELETE FROM mcp_approvals WHERE token_hash=? AND user_id=? AND session_hash=? AND connection_id=? AND expires_at>? RETURNING context_hash').get(ticketHash,user.id,sessionHash,connection.id,Date.now());
+      if(!approval){db.exec('ROLLBACK');return reply.code(409).send({error:'Approval is missing, expired or already used; review the call again'});}
+      const expected=approvalContext(body.approval,token,connection,body);
+      if(!timingSafeEqual(Buffer.from(approval.context_hash,'hex'),Buffer.from(expected,'hex'))){db.exec('COMMIT');return reply.code(409).send({error:'Call details changed; review the call again'});}
       db.prepare('INSERT OR IGNORE INTO mcp_usage(user_id,day,calls) VALUES(?,?,0)').run(user.id,day);
       const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<100').run(user.id,day);
       if(!count.changes){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily MCP call limit reached'});}

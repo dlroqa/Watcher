@@ -10,6 +10,12 @@ import {buildApp} from '../server/index.mjs';
 import {decryptCredential} from '../server/secrets.mjs';
 import {rotateProviderKey} from '../server/rotate-key.mjs';
 
+async function approvedCall(app,url,headers,payload){
+  const approval=await app.inject({method:'POST',url:url.replace(/\/call$/,'/approvals'),headers,payload});
+  if(approval.statusCode!==201)return approval;
+  return app.inject({method:'POST',url,headers,payload:{...payload,approval:approval.json().approval}});
+}
+
 test('MCP connection management is admin-only, encrypts credentials and rotates keys atomically',async()=>{
   const oldKey=randomBytes(32).toString('hex'),newKey=randomBytes(32).toString('hex'),previous=process.env.WATCHER_SECRET_KEY;
   process.env.WATCHER_SECRET_KEY=oldKey;
@@ -40,26 +46,26 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await app.inject({method:'GET',url:userUrl})).statusCode,401);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[]);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,404);
+    assert.equal((await approvedCall(app,callUrl,userHeaders,payload)).statusCode,404);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:userHeaders,payload:{granted:true}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants[0].id,user.id);
     assert.deepEqual((await app.inject({method:'GET',url:userUrl,headers:userHeaders})).json().connections,[{id,name:'Remote'}]);
     const reviewed=(await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).json().tools[0];
     assert.equal(reviewed.name,'test_tool');assert.equal(reviewed.description,'untrusted');assert.equal(reviewed.inputSchema.properties.value.type,'string');
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,409);
+    assert.equal((await approvedCall(app,callUrl,userHeaders,payload)).statusCode,409);
     payload.reviewHash=reviewed.reviewHash;
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,arguments:{value:42}}})).statusCode,422);
+    assert.equal((await approvedCall(app,callUrl,userHeaders,{...payload,arguments:{value:42}})).statusCode,422);
     assert.equal(methods.filter(method=>method==='tools/call').length,0);
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload:{...payload,name:'unknown'}})).statusCode,404);
-    const called=await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload});
+    assert.equal((await approvedCall(app,callUrl,userHeaders,{...payload,name:'unknown'})).statusCode,404);
+    const called=await approvedCall(app,callUrl,userHeaders,payload);
     assert.equal(called.statusCode,200);assert.equal(called.json().result.content[0].text,'fixture result');
     db.prepare('UPDATE mcp_usage SET calls=100 WHERE user_id=?').run(user.id);
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,429);
+    assert.equal((await approvedCall(app,callUrl,userHeaders,payload)).statusCode,429);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants.length,0);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
-    assert.equal((await app.inject({method:'POST',url:callUrl,headers:userHeaders,payload})).statusCode,404);
+    assert.equal((await approvedCall(app,callUrl,userHeaders,payload)).statusCode,404);
     await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:true}});
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers:adminHeaders,payload:{suspended:true}});
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE user_id=?').get(user.id).n,0);
@@ -119,7 +125,8 @@ test('a revoked and restored MCP grant cannot authorize old discovery or tool wo
     for(const mode of ['discovery','before-call','during-call']){
       target=null;const reviewHash=(await app.inject({method:'POST',url:'/api/mcp-connections/connection/tools',headers,payload:{}})).json().tools[0].reviewHash;
       target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});
-      const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
+      const url=`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,details={name:'fixture',arguments:{},reviewHash};
+      const pending=mode==='discovery'?app.inject({method:'POST',url,headers,payload:{}}):approvedCall(app,url,headers,details);
       await started;other.exec('BEGIN IMMEDIATE');other.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('connection',user.id);other.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('connection',user.id,admin.id,Date.now());other.exec('COMMIT');release();
       const response=await pending;assert.notEqual(response.statusCode,200);assert.doesNotMatch(response.body,/stale-result/);
       assert.equal(calls,mode==='during-call'?1:0);
@@ -173,7 +180,8 @@ test('restored MCP connection configuration cannot authorize old discovery or to
     for(const change of ['credential','endpoint'])for(const mode of ['discovery','before-call','during-call']){
       target=null;const reviewHash=(await app.inject({method:'POST',url:'/api/mcp-connections/connection/tools',headers,payload:{}})).json().tools[0].reviewHash;
       target=mode==='during-call'?'tools/call':'tools/list';const started=new Promise(resolve=>{onStarted=resolve;});gate=new Promise(resolve=>{release=resolve;});const before=calls;
-      const pending=app.inject({method:'POST',url:`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,headers,payload:mode==='discovery'?{}:{name:'fixture',arguments:{},reviewHash}});
+      const url=`/api/mcp-connections/connection/${mode==='discovery'?'tools':'call'}`,details={name:'fixture',arguments:{},reviewHash};
+      const pending=mode==='discovery'?app.inject({method:'POST',url,headers,payload:{}}):approvedCall(app,url,headers,details);
       await started;other.exec('BEGIN IMMEDIATE');
       if(change==='credential')other.exec("UPDATE mcp_connections SET credential_ciphertext='temporary' WHERE id='connection'; UPDATE mcp_connections SET credential_ciphertext=NULL WHERE id='connection';");
       else other.exec("UPDATE mcp_connections SET endpoint='https://other.example/mcp' WHERE id='connection'; UPDATE mcp_connections SET endpoint='https://example.com/mcp' WHERE id='connection';");
@@ -195,7 +203,7 @@ test('MCP reviews are bound to session, connection and authorization state',asyn
     for(const id of ['first','second']){db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run(id,id,'https://example.com/mcp');for(const actor of [user,other])db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run(id,actor.id,admin.id,Date.now());}
     const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),one=headers(user.id),newSession=headers(user.id),otherHeaders=headers(other.id);
     const discover=async()=>{const result=await app.inject({method:'POST',url:'/api/mcp-connections/first/tools',headers:one,payload:{}});assert.equal(result.statusCode,200);return result.json().tools[0].reviewHash;};
-    const invoke=(id,h,reviewHash)=>app.inject({method:'POST',url:`/api/mcp-connections/${id}/call`,headers:h,payload:{name:'fixture',arguments:{},reviewHash}});
+    const invoke=(id,h,reviewHash)=>approvedCall(app,`/api/mcp-connections/${id}/call`,h,{name:'fixture',arguments:{},reviewHash});
     let review=await discover();
     assert.equal((await invoke('first',newSession,review)).statusCode,409);assert.equal((await invoke('first',otherHeaders,review)).statusCode,409);assert.equal((await invoke('second',one,review)).statusCode,409);
     db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('first',user.id);db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('first',user.id,admin.id,Date.now());
