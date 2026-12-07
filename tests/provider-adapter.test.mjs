@@ -63,6 +63,13 @@ test('malformed model lists produce sanitized adapter errors',async()=>{
 });
 
 
+test('model discovery accepts large bounded lists and rejects overflow',()=>{
+  const entries=Array.from({length:1000},(_,index)=>({id:`provider/model-${index}`}));
+  assert.deepEqual(parseModelList(JSON.stringify({data:entries})),entries.map(item=>item.id));
+  assert.throws(()=>parseModelList(JSON.stringify({data:[...entries,{id:'overflow'}]})),error=>error.code==='invalid_response');
+  assert.deepEqual(parseModelList(JSON.stringify({data:[entries[0],entries[0]]})),[entries[0].id]);
+});
+
 test('discovery accepts provider-specific IDs and rejects control characters',()=>{
   const names=['org/model:2026','model with spaces','模型-v1.2'];
   assert.deepEqual(parseModelList(JSON.stringify({data:names.map(id=>({id}))})),names);
