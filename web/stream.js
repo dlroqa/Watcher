@@ -20,8 +20,9 @@ export async function readChatStream(stream,onText){
         const data=dataLines.join('\n');dataLines=[];
         if(!data)continue;
         if(data==='[DONE]'){complete=true;break;}
-        const {content,issue}=parseChatEvent(data);
+        const {content,refusal,issue}=parseChatEvent(data);
         if(typeof content==='string'){answer+=content;await onText(answer);}
+        if(typeof refusal==='string'&&refusal){answer+=refusal;await onText(answer);}
         if(issue)throw new Error(issue);
       }
       if(done)break;

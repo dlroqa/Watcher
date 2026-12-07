@@ -56,6 +56,15 @@ test('stream parser rejects malformed choice structures and empty completed outp
   assert.equal(await readChatStream(stream(['data: {"usage":{"total_tokens":2}}\n\ndata: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n']),()=>{}),'ok');
 });
 
+test('streamed refusal text is preserved without exposing malformed fields',async()=>{
+  const values=[];const input=stream(['data: {"choices":[{"delta":{"content":"","refusal":"I cannot "}}]}\n\n',
+    'data: {"choices":[{"delta":{"refusal":"help with that."}}]}\n\n','data: {"choices":[{"delta":{"refusal":null},"finish_reason":"stop"}]}\n\n','data: [DONE]\n\n']);
+  assert.equal(await readChatStream(input,value=>values.push(value)),'I cannot help with that.');assert.equal(values.at(-1),'I cannot help with that.');
+  for(const delta of [{refusal:{secret:'private-fixture'}},{content:'text',refusal:'private-fixture'}]){
+    await assert.rejects(readChatStream(stream([`data: ${JSON.stringify({choices:[{delta}]})}\n\n`,'data: [DONE]\n\n']),()=>{}),error=>!error.message.includes('private-fixture'));
+  }
+});
+
 test('output limits and provider filtering preserve partial text as incomplete',async()=>{
   for(const reason of ['length','content_filter']){
     const seen=[];const input=stream([`data: ${JSON.stringify({choices:[{delta:{content:'partial'},finish_reason:reason}]})}\n\ndata: [DONE]\n\n`]);

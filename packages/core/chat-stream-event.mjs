@@ -7,7 +7,7 @@ export function parseChatEvent(data){
   if(parsed.error)throw new Error('Provider reported a stream error');
   /** @param {unknown} value */
   const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
-  if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,issue:null};}
+  if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,refusal:undefined,issue:null};}
   if(!Array.isArray(parsed.choices))throw new Error('Provider sent an invalid stream event.');
   const choice=parsed.choices[0];
   if(parsed.choices.length&&!object(choice))throw new Error('Provider sent an invalid stream event.');
@@ -15,11 +15,13 @@ export function parseChatEvent(data){
   if(delta!=null&&!object(delta))throw new Error('Provider sent an invalid stream event.');
   if(choice&&delta==null&&choice.finish_reason==null)throw new Error('Provider sent an invalid stream event.');
   if(delta?.tool_calls!=null&&!Array.isArray(delta.tool_calls))throw new Error('Provider sent an invalid stream event.');
-  const content=delta?.content;
+  const content=delta?.content,refusal=delta?.refusal;
   if(content!=null&&typeof content!=='string')throw new Error('Provider returned unsupported non-text content.');
+  if(refusal!=null&&typeof refusal!=='string')throw new Error('Provider returned unsupported non-text content.');
+  if(content&&refusal)throw new Error('Provider sent an invalid stream event.');
   let issue=null;
   if((Array.isArray(delta?.tool_calls)&&delta.tool_calls.length)||delta?.function_call!=null||['tool_calls','function_call'].includes(choice?.finish_reason))issue='Provider requested a tool call; automatic tool execution is not available.';
   else if(choice?.finish_reason==='length')issue='Provider stopped at its output limit; the response is incomplete.';
   else if(choice?.finish_reason==='content_filter')issue='Provider filtered the response; it may be incomplete.';
-  return {content,issue};
+  return {content,refusal,issue};
 }
