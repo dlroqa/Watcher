@@ -1,5 +1,6 @@
 // Shared validation keeps synthetic checks aligned with browser chat behavior.
 // Never include upstream event content in an error message.
+/** @param {string} data */
 export function parseChatEvent(data){
   let parsed;try{parsed=JSON.parse(data);}catch{throw new Error('Provider sent an invalid stream event.');}
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Provider sent an invalid stream event.');
