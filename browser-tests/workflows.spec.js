@@ -242,6 +242,10 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Administration'}).click();
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Operational snapshot'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Account usage'})).toBeVisible();
+  await expect(page.getByRole('row',{name:/browseradmin/})).toContainText(/\d+ \/ \d+/);
+  await page.getByRole('button',{name:'Refresh account usage'}).click();await expect(page.getByText(/Usage for .* UTC/)).toBeVisible();
+
   await expect(page.getByText('Local socket: configured · Local embeddings: enabled by operator')).toBeVisible();
   await expect(page.getByText(/Counted attempts on .* UTC: .* inference · .* MCP tool calls/)).toBeVisible();
   await expect(page.getByText(/Totals include failed attempts that reached accounting/)).toBeVisible();

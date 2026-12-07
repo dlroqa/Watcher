@@ -50,6 +50,28 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
   }finally{await app.close();}
 });
 
+test('per-account daily usage is admin-only, quota-aware and paginated',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const ah={cookie:`watcher_session=${issueSession(db,admin.id)}`},uh={cookie:`watcher_session=${issueSession(db,user.id)}`},url='/api/admin/usage';
+    assert.equal((await app.inject({method:'GET',url})).statusCode,401);assert.equal((await app.inject({method:'GET',url,headers:uh})).statusCode,403);
+    assert.equal((await app.inject({method:'GET',url:`${url}?cursor=%2F`,headers:ah})).statusCode,400);
+    const now=Date.now(),day=new Date(now).toISOString().slice(0,10),previousDay=new Date(now-86400000).toISOString().slice(0,10);
+    db.prepare('INSERT INTO usage_daily VALUES(?,?,?)').run(user.id,day,8);db.prepare('INSERT INTO usage_daily VALUES(?,?,?)').run(user.id,previousDay,99);
+    db.prepare('INSERT INTO mcp_usage VALUES(?,?,?)').run(user.id,day,3);db.prepare('INSERT INTO user_quotas VALUES(?,?)').run(user.id,5);
+    db.prepare("INSERT INTO settings(key,value) VALUES('daily_request_limit','12') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+    db.prepare('UPDATE users SET suspended=1 WHERE id=?').run(user.id);
+    const response=await app.inject({method:'GET',url,headers:ah});assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
+    assert.deepEqual(response.json(),{day,accounts:[{username:'admin',suspended:0,inferenceRequests:0,inferenceLimit:12,mcpToolCalls:0,mcpLimit:100},{username:'user',suspended:1,inferenceRequests:8,inferenceLimit:5,mcpToolCalls:3,mcpLimit:100}],nextCursor:null});
+    assert.doesNotMatch(response.body,/password_hash|admin-password|user-password|watcher_session/);
+    const add=db.prepare('INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)');for(let i=0;i<55;i++)add.run(`extra-${i}`,`test${String(i).padStart(2,'0')}`,'private-hash','user');
+    const first=(await app.inject({method:'GET',url,headers:ah})).json();assert.equal(first.accounts.length,50);assert.ok(first.nextCursor);
+    const second=(await app.inject({method:'GET',url:`${url}?cursor=${encodeURIComponent(first.nextCursor)}`,headers:ah})).json();assert.equal(second.accounts.length,7);assert.equal(second.nextCursor,null);
+    assert.equal(new Set([...first.accounts,...second.accounts].map(account=>account.username)).size,57);
+  }finally{await app.close();}
+});
+
 test('administrators can remove only disabled models and associated evidence',async()=>{
   const db=openDatabase(':memory:'),app=buildApp(db);
   try{

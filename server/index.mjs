@@ -207,6 +207,18 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       usageDay,inferenceRequests:db.prepare('SELECT COALESCE(sum(requests),0) AS count FROM usage_daily WHERE day=?').get(usageDay).count,
       mcpToolCalls:db.prepare('SELECT COALESCE(sum(calls),0) AS count FROM mcp_usage WHERE day=?').get(usageDay).count};
   });
+  app.get('/api/admin/usage',{preHandler:admin},async(request,reply)=>{
+    const cursor=request.query.cursor;
+    if(cursor!==undefined&&(typeof cursor!=='string'||!/^[a-zA-Z0-9_.-]{3,64}$/.test(cursor)))return reply.code(400).send({error:'Invalid usage cursor'});
+    const day=new Date().toISOString().slice(0,10);
+    const rows=db.prepare(`SELECT u.username,u.suspended,COALESCE(d.requests,0) AS inferenceRequests,
+      COALESCE(q.daily_request_limit,(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) AS inferenceLimit,
+      COALESCE(m.calls,0) AS mcpToolCalls,100 AS mcpLimit
+      FROM users u LEFT JOIN usage_daily d ON d.user_id=u.id AND d.day=? LEFT JOIN mcp_usage m ON m.user_id=u.id AND m.day=?
+      LEFT JOIN user_quotas q ON q.user_id=u.id WHERE u.username>? ORDER BY u.username LIMIT 51`).all(day,day,cursor??'');
+    const more=rows.length>50,accounts=rows.slice(0,50);
+    return {day,accounts,nextCursor:more?accounts[accounts.length-1].username:null};
+  });
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
   app.get('/api/admin/audit',{preHandler:admin},async(request,reply)=>{
     const before=request.query.before;

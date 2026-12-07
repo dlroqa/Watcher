@@ -15,3 +15,5 @@
 .recall-item{padding:12px 0;border-bottom:1px solid #303830}.recall-item small{color:#9aa69a;text-transform:capitalize}
 
 .memory-selection{display:inline-flex;align-items:center;gap:6px;margin-right:8px}.quota .memory-selection input{display:inline-block;margin:0}
+
+.usage-table{overflow-x:auto}.usage-table table{border-collapse:collapse;width:100%;text-align:left}.usage-table th,.usage-table td{padding:8px;border-bottom:1px solid #303830}.usage-table th{font-size:13px}
