@@ -459,7 +459,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
   const modelAccessSql="(NOT EXISTS(SELECT 1 FROM model_restrictions r WHERE r.model_id=m.id) OR EXISTS(SELECT 1 FROM model_access_grants g WHERE g.model_id=m.id AND g.user_id=?))";
-  const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=?").get(id);
+  const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=?").get(id);
   const checkFingerprint=config=>createHash('sha256').update(JSON.stringify([config.provider_id,config.model_id,config.endpoint,config.credential_ciphertext,config.is_local,config.output_limit_parameter,config.is_local?localInferenceSocket:'',config.provider_epoch])).digest('hex');
   const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]])),checks=new Map();for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);for(const item of db.prepare('SELECT model_id,config_hash,checked_at FROM model_checks').all()){if(byModel.has(item.model_id)){const config=checkConfiguration(item.model_id);if(config?.model_enabled&&config.provider_enabled&&item.config_hash===checkFingerprint(config))checks.set(item.model_id,item.checked_at);}}return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:checks.has(row.id)?['streaming_chat']:[],checkedAt:checks.get(row.id)??null}}));};
   app.get('/api/admin/settings',{preHandler:admin},async()=>({dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)}));
@@ -476,7 +476,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
     return {dailyRequestLimit:getSetting('daily_request_limit',100),maxOutputTokens:getSetting('max_output_tokens',2048)};
   });
-  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,p.credential_ciphertext<>'' AS has_credential,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,d.path AS discovery_path,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
+  app.get('/api/admin/providers',{preHandler:admin},async()=>({localSocketConfigured:!!localProvider,providers:db.prepare("SELECT p.id,p.name,p.endpoint,p.enabled,p.credential_ciphertext<>'' AS has_credential,CASE WHEN l.provider_id IS NULL THEN 'openai-compatible' ELSE 'local-socket' END AS type,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,d.path AS discovery_path,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS config_epoch FROM providers p LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id ORDER BY p.name").all()}));
   app.put('/api/admin/providers/:id/details',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local provider endpoint is managed by the operator'});
     const body=request.body;
@@ -502,6 +502,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.output_limit:${request.params.id}`,Date.now());
       db.exec('COMMIT');return {parameter:body.parameter};
     } catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.put('/api/admin/providers/:id/authentication',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!['bearer','api-key','x-api-key'].includes(body.mode))return reply.code(400).send({error:'Invalid provider authentication mode'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const provider=db.prepare('SELECT p.id,l.provider_id IS NOT NULL AS is_local,a.mode FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id WHERE p.id=?').get(request.params.id);
+      if(!provider){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      if(provider.is_local){db.exec('ROLLBACK');return reply.code(409).send({error:'Local providers do not use cloud credentials'});}
+      if((provider.mode??'bearer')!==body.mode)db.prepare('INSERT INTO provider_auth_options(provider_id,mode) VALUES(?,?) ON CONFLICT(provider_id) DO UPDATE SET mode=excluded.mode').run(provider.id,body.mode);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.authentication:${provider.id}`,Date.now());
+      db.exec('COMMIT');return {mode:body.mode};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/providers/:id/discovery-path',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
@@ -582,7 +595,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(request.adminUser.id,day);
       if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}`,Date.now());
-      await (config.is_local?localProvider:inferenceProvider).check({endpoint:config.endpoint,credential,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
+      await (config.is_local?localProvider:inferenceProvider).check({endpoint:config.endpoint,credential,authMode:config.auth_mode,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(16,getSetting('max_output_tokens',2048)),signal:controller.signal});
       db.exec('BEGIN IMMEDIATE');
       try{
         if(!stillAuthorized()){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator or provider access changed'});}
@@ -594,7 +607,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
-    const getProvider=()=>db.prepare('SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,d.path AS discovery_path,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?').get(request.params.id);
+    const getProvider=()=>db.prepare("SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,d.path AS discovery_path,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?").get(request.params.id);
     const provider=getProvider();
     if(!provider)return reply.code(404).send({error:'Provider not found'});
     if(!provider.enabled||(provider.is_local&&!localTransport))return reply.code(503).send({error:'Provider is disabled or not configured'});
@@ -613,7 +626,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
-      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,discoveryPath:provider.discovery_path,signal:controller.signal});
+      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal});
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
       return {models};
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
@@ -729,7 +742,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
+    const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
@@ -746,7 +759,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const checkSession=()=>{
       let active=false;
       try{
-        const current=db.prepare(`SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
+        const current=db.prepare(`SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
         active=sessionUser(db,token)?.id===user.id&&!!current&&current.endpoint===selected.endpoint&&current.credential_ciphertext===selected.credential_ciphertext&&current.is_local===selected.is_local&&current.epoch===selected.epoch&&current.provider_epoch===selected.provider_epoch;
       }catch{}
       if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session or provider access changed'));}
@@ -756,7 +769,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
     checkSession();
     if(controller.signal.aborted){cleanup();return reply.code(403).send({error:'Session or model access changed'});}
-    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
+    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,authMode:selected.auth_mode,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;

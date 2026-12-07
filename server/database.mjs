@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=26;
+export const CURRENT_SCHEMA_VERSION=27;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -56,6 +56,16 @@ export function openDatabase(path) {
     INSERT INTO provider_security_epochs VALUES(OLD.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
   END;
   CREATE TRIGGER IF NOT EXISTS provider_security_option_update AFTER UPDATE OF output_limit_parameter ON provider_options WHEN OLD.output_limit_parameter IS NOT NEW.output_limit_parameter BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TABLE IF NOT EXISTS provider_auth_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE,mode TEXT NOT NULL CHECK(mode IN ('bearer','api-key','x-api-key')));
+  CREATE TRIGGER IF NOT EXISTS provider_security_auth_insert AFTER INSERT ON provider_auth_options BEGIN
+    INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_auth_delete AFTER DELETE ON provider_auth_options BEGIN
+    INSERT INTO provider_security_epochs VALUES(OLD.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS provider_security_auth_update AFTER UPDATE OF mode ON provider_auth_options WHEN OLD.mode IS NOT NEW.mode BEGIN
     INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
   END;
   CREATE TABLE IF NOT EXISTS provider_discovery_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE,path TEXT NOT NULL);
@@ -196,6 +206,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(24);
   INSERT OR IGNORE INTO schema_migrations VALUES(25);
   INSERT OR IGNORE INTO schema_migrations VALUES(26);
+  INSERT OR IGNORE INTO schema_migrations VALUES(27);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

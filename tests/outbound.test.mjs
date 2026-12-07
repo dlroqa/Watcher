@@ -18,12 +18,12 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
   try {
     const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=provider.test','-addext','subjectAltName=DNS:provider.test'],{stdio:'ignore'});
-    const ca=readFileSync(cert);let redirected=0,received;
+    const ca=readFileSync(cert);let redirected=0,received,credentialHeaders;
     server=createServer({key:readFileSync(key),cert:ca},(request,response)=>{
       if(request.url==='/slow'){response.writeHead(200,{'content-type':'text/event-stream'});response.write('data: pending\n\n');return;}
       if(request.url==='/redirect'){response.writeHead(302,{location:'/target'});response.end();return;}
       if(request.url==='/target'){redirected++;response.end();return;}
-      received={host:request.headers.host,authorization:request.headers.authorization,servername:request.socket.servername};
+      received={host:request.headers.host,authorization:request.headers.authorization,servername:request.socket.servername};credentialHeaders={api:request.headers['api-key'],x:request.headers['x-api-key']};
       response.writeHead(200,{'content-type':'text/event-stream'});response.end('data: [DONE]\n\n');
     });
     server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -33,6 +33,12 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
     let output='';for await(const chunk of response)output+=chunk;
     assert.match(output,/\[DONE\]/);assert.deepEqual(received,{host:`provider.test:${port}`,authorization:'Bearer test-secret',servername:'provider.test'});
     const anonymous=await openProviderStream(endpoint,{body:{stream:true}},deps);for await(const _chunk of anonymous){}assert.equal(received.authorization,undefined);
+    for(const mode of ['api-key','x-api-key']){
+      const stream=await openProviderStream(endpoint,{body:{},credential:'test-secret',authMode:mode},deps);for await(const _chunk of stream){}
+      assert.equal(received.authorization,undefined);assert.deepEqual(credentialHeaders,{api:mode==='api-key'?'test-secret':undefined,x:mode==='x-api-key'?'test-secret':undefined});
+      const keyless=await openProviderStream(endpoint,{body:{},authMode:mode},deps);for await(const _chunk of keyless){}assert.deepEqual(credentialHeaders,{api:undefined,x:undefined});
+    }
+    await assert.rejects(openProviderStream(endpoint,{body:{},credential:'secret',authMode:'arbitrary-header'},deps),/authentication mode/);
     await assert.rejects(openProviderStream(`https://provider.test:${port}/redirect`,{body:{},credential:'test-secret'},deps),/HTTP 302/);
     assert.equal(redirected,0);
     await assert.rejects(openProviderStream(`https://other.test:${port}/chat`,{body:{},credential:'test-secret'},deps),/certificate|hostname|altname/i);
@@ -60,7 +66,7 @@ test('resolution rejects literals, mixed public/private answers and IPv6-only an
   assert.equal((await resolveProvider('https://example.com/v1',resolver([{address:'8.8.8.8',family:4}]))).address,'8.8.8.8');
 });
 test('model discovery pins TLS, limits responses and never follows redirects',async()=>{
-  const dir=mkdtempSync(join(tmpdir(),'watcher-models-tls-'));let server,seen,redirects=0;
+  const dir=mkdtempSync(join(tmpdir(),'watcher-models-tls-'));let server,seen,credentialHeaders,redirects=0;
   try{
     const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
     execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=provider.test','-addext','subjectAltName=DNS:provider.test'],{stdio:'ignore'});
@@ -69,12 +75,17 @@ test('model discovery pins TLS, limits responses and never follows redirects',as
       if(req.url==='/redirect'){res.writeHead(302,{location:'/target'});res.end();return;}
       if(req.url==='/target'){redirects++;res.end();return;}
       if(req.url==='/large'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[],padding:'x'.repeat(262145)}));return;}
-      seen={method:req.method,authorization:req.headers.authorization,servername:req.socket.servername};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}]}));
+      seen={method:req.method,authorization:req.headers.authorization,servername:req.socket.servername};credentialHeaders={api:req.headers['api-key'],x:req.headers['x-api-key']};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}]}));
     });
     server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port,deps={ca,resolveEndpoint:async endpoint=>({url:new URL(endpoint),address:'127.0.0.1'})};
     assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key'},deps),['fixture']);
     assert.deepEqual(seen,{method:'GET',authorization:'Bearer fixture-key',servername:'provider.test'});
     assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{},deps),['fixture']);assert.equal(seen.authorization,undefined);
+    for(const mode of ['api-key','x-api-key']){
+      await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',authMode:mode},deps);
+      assert.equal(seen.authorization,undefined);assert.deepEqual(credentialHeaders,{api:mode==='api-key'?'fixture-key':undefined,x:mode==='x-api-key'?'fixture-key':undefined});
+    }
+    await assert.rejects(openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',authMode:'arbitrary-header'},deps),/authentication mode/);
     await assert.rejects(openProviderModels(`https://provider.test:${port}/redirect`,{credential:'fixture-key'},deps));assert.equal(redirects,0);
     await assert.rejects(openProviderModels(`https://provider.test:${port}/large`,{credential:'fixture-key'},deps),/limit/);
     await assert.rejects(openProviderModels(`https://other.test:${port}/v1/models`,{credential:'fixture-key'},deps),/certificate|hostname|altname/i);

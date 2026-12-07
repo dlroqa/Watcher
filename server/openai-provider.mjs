@@ -23,16 +23,16 @@ export function createOpenAIProvider(transport,{discover}={}){
     capabilities:Object.freeze({streaming:'declared',modelDiscovery:'declared',healthCheck:'declared'}),
     validateConfiguration:({name,endpoint})=>validateProviderDetails(name,endpoint),
     discoveryEndpoint:modelDiscoveryEndpoint,
-    async discover({endpoint,credential,signal,discoveryPath=null}){
+    async discover({endpoint,credential,authMode='bearer',signal,discoveryPath=null}){
       const target=modelDiscoveryEndpoint(endpoint,discoveryPath);
       if(!target||typeof discover!=='function')throw new ProviderError('unsupported');
-      try{return await discover(target,{credential,signal});}catch(error){throw providerFailure(signal,error);}
+      try{return await discover(target,{credential,authMode,signal});}catch(error){throw providerFailure(signal,error);}
     },
-    async stream({endpoint,credential,model,messages,outputLimitParameter,maxOutputTokens,signal}){
+    async stream({endpoint,credential,authMode='bearer',model,messages,outputLimitParameter,maxOutputTokens,signal}){
       if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
       const body={model,messages,stream:true};
       if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
-      try{return await transport(endpoint,{credential,signal,body});}catch(error){throw providerFailure(signal,error);}
+      try{return await transport(endpoint,{credential,authMode,signal,body});}catch(error){throw providerFailure(signal,error);}
     },
     async check(request){const stream=await this.stream(request);try{await checkSyntheticStream(stream,request.signal);}catch(error){throw providerFailure(request.signal,error);}}
   });

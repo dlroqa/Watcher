@@ -343,6 +343,10 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Provider output field updated.')).toBeVisible();
   await expect(page.getByLabel('Output limit field for Test provider')).toHaveValue('max_completion_tokens');
   const cloudCard=page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})});
+  const credentialHeader=page.getByLabel('Credential header for Test provider');
+  await expect(credentialHeader).toHaveValue('bearer');await credentialHeader.selectOption('api-key');
+  await expect(page.getByText('Provider authentication updated.')).toBeVisible();await expect(credentialHeader).toHaveValue('api-key');await expect(credentialHeader).toBeEnabled();
+  await credentialHeader.selectOption('bearer');await expect(credentialHeader).toHaveValue('bearer');await expect(credentialHeader).toBeEnabled();
   await page.getByLabel('Discovery path for Test provider').fill('/custom/models');await cloudCard.getByRole('button',{name:'Save discovery path'}).click();
   await expect(page.getByText('Discovery path saved.')).toBeVisible();await expect(page.getByLabel('Discovery path for Test provider')).toHaveValue('/custom/models');
   await page.getByLabel('Discovery path for Test provider').clear();await cloudCard.getByRole('button',{name:'Save discovery path'}).click();await expect(page.getByText('Discovery path saved.')).toBeVisible();

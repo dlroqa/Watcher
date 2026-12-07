@@ -24,6 +24,7 @@ test('administrator registers an operator-bound local provider without credentia
     assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:uh})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah})).statusCode,503);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers:ah,payload:{credential:'secret'}})).statusCode,409);
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/authentication`,headers:ah,payload:{mode:'api-key'}})).statusCode,409);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/discovery-path`,headers:ah,payload:{path:'/other/models'}})).statusCode,409);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/details`,headers:ah,payload:{name:'Changed',endpoint:'https://example.com'}})).statusCode,409);
     const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers:ah,payload:{model:'fixture'}});const model=registered.json().model.id;

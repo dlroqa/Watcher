@@ -89,7 +89,7 @@ test('restored provider configuration and administrator roles cannot authorize o
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     db.prepare('INSERT INTO provider_options VALUES(?,?)').run('provider','max_tokens');
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
-    for(const kind of ['check','chat'])for(const change of kind==='check'?['role','credential','endpoint','option']:['credential','endpoint','option']){
+    for(const kind of ['check','chat'])for(const change of kind==='check'?['role','credential','endpoint','option','authentication']:['credential','endpoint','option','authentication']){
       const ready=new Promise(resolve=>{started=resolve;});gate=new Promise(resolve=>{release=resolve;});
       const pending=app.inject({method:'POST',url:kind==='check'?'/api/admin/providers/provider/models/model/check':'/api/chat/completions',headers,payload:kind==='check'?{confirm:true}:{model:'model',messages:[{role:'user',content:'synthetic'}]}});await ready;
       other.exec('BEGIN IMMEDIATE');
@@ -97,6 +97,7 @@ test('restored provider configuration and administrator roles cannot authorize o
       if(change==='credential'){other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run('temporary','provider');other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(cipher,'provider');}
       if(change==='endpoint')other.exec("UPDATE providers SET endpoint='https://other.example/v1/chat/completions' WHERE id='provider'; UPDATE providers SET endpoint='https://example.com/v1/chat/completions' WHERE id='provider';");
       if(change==='option')other.exec("UPDATE provider_options SET output_limit_parameter='none' WHERE provider_id='provider'; UPDATE provider_options SET output_limit_parameter='max_tokens' WHERE provider_id='provider';");
+      if(change==='authentication')other.exec("INSERT INTO provider_auth_options VALUES('provider','api-key'); DELETE FROM provider_auth_options WHERE provider_id='provider';");
       other.exec('COMMIT');release();const response=await pending;
       assert.notEqual(response.statusCode,200,`${kind} ${change}`);assert.doesNotMatch(response.body,/stale-fixture/);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
     }

@@ -33,6 +33,16 @@ test('provider configuration requires an admin and never returns credentials',as
     const id=response.json().provider.id;
     const stored=db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext;
     assert.equal(decryptCredential(stored,id),payload.credential);
+    const authUrl=`/api/admin/providers/${id}/authentication`;
+    const regularHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    assert.equal((await app.inject({method:'PUT',url:authUrl,headers:regularHeaders,payload:{mode:'api-key'}})).statusCode,403);
+    for(const mode of ['custom','Authorization',''])assert.equal((await app.inject({method:'PUT',url:authUrl,headers,payload:{mode}})).statusCode,400);
+    const before=db.prepare('SELECT COALESCE((SELECT epoch FROM provider_security_epochs WHERE provider_id=?),0) AS epoch').get(id).epoch;
+    assert.equal((await app.inject({method:'PUT',url:authUrl,headers,payload:{mode:'bearer'}})).statusCode,200);
+    assert.equal(db.prepare('SELECT COALESCE((SELECT epoch FROM provider_security_epochs WHERE provider_id=?),0) AS epoch').get(id).epoch,before);
+    assert.equal((await app.inject({method:'PUT',url:authUrl,headers,payload:{mode:'x-api-key'}})).statusCode,200);
+    assert.ok(db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get(id).epoch>before);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers.find(p=>p.id===id).auth_mode,'x-api-key');
     const detailsUrl=`/api/admin/providers/${id}/details`;
     const userHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
     assert.equal((await app.inject({method:'PUT',url:detailsUrl,headers:userHeaders,payload:{name:'Other',endpoint:'https://other.example'}})).statusCode,403);
@@ -64,7 +74,7 @@ test('provider discovery rejects restored authorization and configuration change
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),cipher=encryptCredential('fixture-key','provider');
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions',cipher);
-    for(const change of ['role','enabled','credential','endpoint','discovery']){
+    for(const change of ['role','enabled','credential','endpoint','discovery','authentication']){
       const token=issueSession(db,admin.id),headers={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
       const ready=new Promise(resolve=>{started=resolve;});gate=new Promise(resolve=>{release=resolve;});
       const pending=app.inject({method:'POST',url:'/api/admin/providers/provider/discover',headers,payload:{}});await ready;
@@ -74,6 +84,7 @@ test('provider discovery rejects restored authorization and configuration change
       if(change==='credential'){other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run('temporary','provider');other.prepare('UPDATE providers SET credential_ciphertext=? WHERE id=?').run(cipher,'provider');}
       if(change==='endpoint')other.exec("UPDATE providers SET endpoint='https://other.example/v1/chat/completions' WHERE id='provider'; UPDATE providers SET endpoint='https://example.com/v1/chat/completions' WHERE id='provider';");
       if(change==='discovery')other.exec("INSERT INTO provider_discovery_options VALUES('provider','/alternate/models'); DELETE FROM provider_discovery_options WHERE provider_id='provider';");
+      if(change==='authentication')other.exec("INSERT INTO provider_auth_options VALUES('provider','api-key'); DELETE FROM provider_auth_options WHERE provider_id='provider';");
       other.exec('COMMIT');release();const response=await pending;
       assert.equal(response.statusCode,403,change);assert.doesNotMatch(response.body,/private-fixture/);
     }
@@ -116,10 +127,11 @@ test('HTTPS providers can be configured without a credential and later add or re
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
     const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'No key',endpoint:'https://example.com/v1/chat/completions'}});assert.equal(created.statusCode,201);const id=created.json().provider.id;
+    assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/authentication`,headers,payload:{mode:'api-key'}})).statusCode,200);
     const registered=await app.inject({method:'POST',url:`/api/admin/providers/${id}/models`,headers,payload:{model:'fixture'}}),model=registered.json().model.id;
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
-    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers,payload:{}})).statusCode,200);assert.equal(seenDiscovery.credential,undefined);
-    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'fixture'}]}})).statusCode,200);assert.equal(seenStream.credential,undefined);
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers,payload:{}})).statusCode,200);assert.equal(seenDiscovery.credential,undefined);assert.equal(seenDiscovery.authMode,'api-key');
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model,messages:[{role:'user',content:'fixture'}]}})).statusCode,200);assert.equal(seenStream.credential,undefined);assert.equal(seenStream.authMode,'api-key');
     assert.equal((await app.inject({method:'GET',url:'/api/admin/providers',headers})).json().providers[0].has_credential,0);
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'fixture-key'}})).statusCode,503);
     process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');

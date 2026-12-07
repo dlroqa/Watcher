@@ -16,14 +16,15 @@ export async function resolveProvider(endpoint,resolver=lookup) {
   return {url,address:ipv4[0].address};
 }
 
-function providerAuthorization(credential){
+function providerAuthorization(credential,authMode){
+  if(!['bearer','api-key','x-api-key'].includes(authMode))throw new Error('Invalid provider authentication mode');
   if(credential===undefined||credential===null)return {};
   if(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential))throw new Error('Invalid provider credential');
-  return {authorization:`Bearer ${credential}`};
+  return authMode==='bearer'?{authorization:`Bearer ${credential}`}:{[authMode]:credential};
 }
 
 // Same DNS pinning and TLS rules as chat; no redirect or response-body logging.
-export async function openProviderModels(endpoint,{credential,signal,totalTimeoutMs=15000}={},dependencies={}){
+export async function openProviderModels(endpoint,{credential,authMode='bearer',signal,totalTimeoutMs=15000}={},dependencies={}){
   const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Discovery cancelled'));
   const timer=setTimeout(()=>controller.abort(new Error('Discovery deadline exceeded')),totalTimeoutMs);
   if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
@@ -36,7 +37,7 @@ export async function openProviderModels(endpoint,{credential,signal,totalTimeou
     });
     if(controller.signal.aborted)throw controller.signal.reason;
     const response=await new Promise((resolve,reject)=>{
-      const req=httpsRequest(url,{method:'GET',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',...providerAuthorization(credential)},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+      const req=httpsRequest(url,{method:'GET',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',...providerAuthorization(credential,authMode)},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
       req.setTimeout(10000,()=>req.destroy(new Error('Discovery timed out')));req.on('error',reject);req.end();
     });
     if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Discovery unavailable');}
@@ -48,7 +49,7 @@ export async function openProviderModels(endpoint,{credential,signal,totalTimeou
 
 // Pin DNS resolution to the validated address. TLS still verifies the original hostname.
 // Redirects are never followed and callers must handle every non-2xx response.
-export async function openProviderStream(endpoint,{body,credential,signal,timeoutMs=30000,totalTimeoutMs=120000}={},dependencies={}) {
+export async function openProviderStream(endpoint,{body,credential,authMode='bearer',signal,timeoutMs=30000,totalTimeoutMs=120000}={},dependencies={}) {
   const controller=new AbortController();
   const cancel=()=>controller.abort(signal?.reason||new Error('Provider request cancelled'));
   const timer=setTimeout(()=>controller.abort(new Error('Provider deadline exceeded')),totalTimeoutMs);
@@ -64,7 +65,7 @@ export async function openProviderStream(endpoint,{body,credential,signal,timeou
     const {url,address}=resolved;
     if(controller.signal.aborted)throw controller.signal.reason;
     return await new Promise((resolve,reject)=>{
-      const req=httpsRequest(url,{method:'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream',...providerAuthorization(credential)},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
+      const req=httpsRequest(url,{method:'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{'content-type':'application/json','accept':'text/event-stream',...providerAuthorization(credential,authMode)},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
         response.once('close',cleanup);
         if(response.statusCode<200||response.statusCode>=300){response.destroy();reject(new Error(`Provider returned HTTP ${response.statusCode}`));return;}
         if(!/^text\/event-stream(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();reject(new Error('Provider did not return an event stream'));return;}
