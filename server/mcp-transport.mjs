@@ -1,10 +1,11 @@
 import {request as httpsRequest} from 'node:https';
 import {resolveProvider} from './outbound.mjs';
+import {validHeaderCredential} from './header-credential.mjs';
 
 // An isolated, single-session transport. Never share one instance between actors.
 // The transport does not authorize tools and is not registered with the application.
 export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxResponseBytes=262144}={},dependencies={}){
-  if(credential!==undefined&&(typeof credential!=='string'||!credential||/[\r\n]/.test(credential)))throw new Error('Invalid MCP credential');
+  if(credential!==undefined&&(!validHeaderCredential(credential)))throw new Error('Invalid MCP credential');
   if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw new Error('Invalid MCP transport limits');
   let session,closed=false;
   async function post(message,{signal,protocolVersion}={},notification=false,terminate=false){

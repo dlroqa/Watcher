@@ -39,6 +39,11 @@ test('HTTPS transport pins connection, verifies TLS and refuses redirects',async
       const keyless=await openProviderStream(endpoint,{body:{},authMode:mode},deps);for await(const _chunk of keyless){}assert.deepEqual(credentialHeaders,{api:undefined,x:undefined});
     }
     await assert.rejects(openProviderStream(endpoint,{body:{},credential:'secret',authMode:'arbitrary-header'},deps),/authentication mode/);
+    for(const credential of ['bad\u0000key','bad\u0001key','bad\u007fkey','bad🙂key']){
+      await assert.rejects(openProviderStream(endpoint,{body:{},credential},deps),error=>error.message==='Invalid provider credential');
+      await assert.rejects(openProviderModels(endpoint,{credential},deps),error=>error.message==='Invalid provider credential');
+    }
+
     await assert.rejects(openProviderStream(`https://provider.test:${port}/redirect`,{body:{},credential:'test-secret'},deps),/HTTP 302/);
     assert.equal(redirected,0);
     await assert.rejects(openProviderStream(`https://other.test:${port}/chat`,{body:{},credential:'test-secret'},deps),/certificate|hostname|altname/i);

@@ -13,6 +13,7 @@ import {createConnectorCatalog,revokeConnectorGrant,revokeAllConnectorGrants} fr
 import {createMcpClient} from './mcp-client.mjs';
 import {createMcpTransport} from './mcp-transport.mjs';
 import {validateMcpArguments} from './mcp-schema.mjs';
+import {validHeaderCredential} from './header-credential.mjs';
 import {acquireMcpLease,releaseMcpLease} from './mcp-leases.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash,createHmac,timingSafeEqual} from 'node:crypto';
@@ -245,7 +246,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['name','endpoint','credential'].includes(key)))return reply.code(400).send({error:'Invalid connection'});
     const {name,endpoint,credential}=body;
-    if(credential!==undefined&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential)))return reply.code(400).send({error:'Invalid credential'});
+    if(credential!==undefined&&(!validHeaderCredential(credential)))return reply.code(400).send({error:'Invalid credential'});
     let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
     const id=randomUUID();let ciphertext=null;
     if(credential!==undefined){try{ciphertext=encryptCredential(credential,`mcp:${id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
@@ -267,7 +268,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.put('/api/admin/mcp-connections/:id/credential',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(body.credential!==null&&(typeof body.credential!=='string'||!body.credential||body.credential.length>4096||/[\r\n]/.test(body.credential))))return reply.code(400).send({error:'Invalid credential'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(body.credential!==null&&(!validHeaderCredential(body.credential))))return reply.code(400).send({error:'Invalid credential'});
     let ciphertext=null;
     if(body.credential!==null){try{ciphertext=encryptCredential(body.credential,`mcp:${request.params.id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
     db.exec('BEGIN IMMEDIATE');
@@ -803,7 +804,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }
     if(request.body?.type!==undefined&&request.body.type!=='openai-compatible')return reply.code(400).send({error:'Invalid provider type'});
     const {name,endpoint,credential}=request.body||{};
-    if(credential!==undefined&&credential!==null&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential)))return reply.code(400).send({error:'Invalid provider'});
+    if(credential!==undefined&&credential!==null&&(!validHeaderCredential(credential)))return reply.code(400).send({error:'Invalid provider'});
     let details;try{details=providerDetails(name,endpoint);}catch(error){return reply.code(400).send({error:error.message});}
     const id=randomUUID();
     let ciphertext='';
@@ -819,7 +820,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.put('/api/admin/providers/:id/credential',{preHandler:admin},async(request,reply)=>{
     if(db.prepare('SELECT provider_id FROM local_providers WHERE provider_id=?').get(request.params.id))return reply.code(409).send({error:'Local providers do not use credentials'});
     const body=request.body,credential=body?.credential;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(credential!==null&&(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential))))return reply.code(400).send({error:'Invalid credential'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(credential!==null&&(!validHeaderCredential(credential))))return reply.code(400).send({error:'Invalid credential'});
     const provider=db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id);
     if(!provider) return reply.code(404).send({error:'Provider not found'});
     let ciphertext='';

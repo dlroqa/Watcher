@@ -2,6 +2,7 @@ import {lookup} from 'node:dns/promises';
 import {isIP,BlockList} from 'node:net';
 import {request as httpsRequest} from 'node:https';
 import {parseModelList} from './model-discovery.mjs';
+import {validHeaderCredential} from './header-credential.mjs';
 
 // An intentionally conservative IPv4-only policy; IPv6-only providers are not yet supported.
 const blocked=new BlockList();
@@ -19,7 +20,7 @@ export async function resolveProvider(endpoint,resolver=lookup) {
 function providerAuthorization(credential,authMode){
   if(!['bearer','api-key','x-api-key'].includes(authMode))throw new Error('Invalid provider authentication mode');
   if(credential===undefined||credential===null)return {};
-  if(typeof credential!=='string'||!credential||credential.length>4096||/[\r\n]/.test(credential))throw new Error('Invalid provider credential');
+  if(!validHeaderCredential(credential))throw new Error('Invalid provider credential');
   return authMode==='bearer'?{authorization:`Bearer ${credential}`}:{[authMode]:credential};
 }
 

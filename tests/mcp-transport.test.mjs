@@ -65,6 +65,10 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
   }finally{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}rmSync(dir,{recursive:true,force:true});}
 });
 
+test('MCP transport rejects credentials that cannot be sent safely in HTTP headers',()=>{
+  for(const credential of ['bad\u0000token','bad\u0001token','bad\u007ftoken','bad🙂token','x'.repeat(4097)])assert.throws(()=>createMcpTransport('https://mcp.test',{credential}),error=>error.message==='Invalid MCP credential');
+});
+
 test('MCP deadline interrupts DNS and cancellation stops a request',async()=>{
   const dependencies={resolveEndpoint:()=>new Promise(()=>{})},message={jsonrpc:'2.0',id:1,method:'initialize'};
   await assert.rejects(createMcpTransport('https://mcp.test',{timeoutMs:30},dependencies).request(message),/deadline/);

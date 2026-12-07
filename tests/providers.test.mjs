@@ -28,11 +28,19 @@ test('provider configuration requires an admin and never returns credentials',as
     const payload={name:'Provider',endpoint:'https://example.com/v1',credential:'private-api-key'};
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:{cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},payload})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{...payload,endpoint:'http://example.com'}})).statusCode,400);
+    for(const credential of ['bad\u0000key','bad\u0001key','bad\u007fkey','bad🙂key','x'.repeat(4097)]){
+      const rejected=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{...payload,credential}});assert.equal(rejected.statusCode,400);assert.doesNotMatch(rejected.body,/bad/);
+    }
     let response=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload});
     assert.equal(response.statusCode,201); assert.ok(!response.body.includes(payload.credential));
     const id=response.json().provider.id;
     const stored=db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext;
     assert.equal(decryptCredential(stored,id),payload.credential);
+    for(const credential of ['bad\u0000key','bad\u0001key','bad\u007fkey','bad🙂key']){
+      const rejected=await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential}});assert.equal(rejected.statusCode,400);assert.doesNotMatch(rejected.body,/bad/);
+      assert.equal(db.prepare('SELECT credential_ciphertext FROM providers WHERE id=?').get(id).credential_ciphertext,stored);
+    }
+
     const authUrl=`/api/admin/providers/${id}/authentication`;
     const regularHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
     assert.equal((await app.inject({method:'PUT',url:authUrl,headers:regularHeaders,payload:{mode:'api-key'}})).statusCode,403);

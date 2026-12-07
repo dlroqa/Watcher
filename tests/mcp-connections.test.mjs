@@ -29,10 +29,18 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await app.inject({method:'GET',url})).statusCode,401);
     assert.equal((await app.inject({method:'POST',url,headers:userHeaders,payload:{name:'No',endpoint:'https://example.com/mcp'}})).statusCode,403);
     for(const endpoint of ['http://example.com/mcp','https://127.0.0.1/mcp','https://example.com/mcp?secret=x'])assert.equal((await app.inject({method:'POST',url,headers:adminHeaders,payload:{name:'Bad',endpoint}})).statusCode,400);
+    for(const credential of ['bad\u0000token','bad\u0001token','bad\u007ftoken','bad🙂token','x'.repeat(4097)]){
+      const rejected=await app.inject({method:'POST',url,headers:adminHeaders,payload:{name:'Bad',endpoint:'https://example.com/mcp',credential}});assert.equal(rejected.statusCode,400);assert.doesNotMatch(rejected.body,/bad/);
+    }
     const created=await app.inject({method:'POST',url,headers:adminHeaders,payload:{name:'Remote',endpoint:'https://example.com/mcp',credential:'sensitive-token'}});
     assert.equal(created.statusCode,201);assert.equal(created.body.includes('sensitive-token'),false);
     const id=created.json().connection.id,row=db.prepare('SELECT * FROM mcp_connections WHERE id=?').get(id);
     assert.notEqual(row.credential_ciphertext,'sensitive-token');assert.equal(decryptCredential(row.credential_ciphertext,`mcp:${id}`,oldKey),'sensitive-token');
+    for(const credential of ['bad\u0000token','bad\u0001token','bad\u007ftoken','bad🙂token']){
+      const rejected=await app.inject({method:'PUT',url:`${url}/${id}/credential`,headers:adminHeaders,payload:{credential}});assert.equal(rejected.statusCode,400);assert.doesNotMatch(rejected.body,/bad/);
+      assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,row.credential_ciphertext);
+    }
+
     assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).body.includes('sensitive-token'),false);
     const checkUrl=`${url}/${id}/check`;
     assert.equal((await app.inject({method:'POST',url:checkUrl,headers:userHeaders,payload:{}})).statusCode,403);
