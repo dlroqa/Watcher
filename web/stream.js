@@ -27,6 +27,7 @@ export async function readChatStream(stream,onText){
       if(done)break;
     }
     if(!complete)throw new Error('The response ended before completion.');
+    if(!answer.length)throw new Error('Provider returned no text.');
     return answer;
   } finally {await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
