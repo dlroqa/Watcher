@@ -155,6 +155,11 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByLabel('Message')).toHaveValue(/Existing draft[\s\S]*A browser test question/);
   await expect(page.getByText('Conversation excerpt added to your draft. Review it before sending.')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
+  const limited=route=>route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"choices":[{"delta":{"content":"Partial from limit"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'});
+  await page.route('**/api/chat/completions',limited);await page.getByLabel('Message').fill('Limited example');await page.getByRole('button',{name:'Send'}).click();
+  await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();await expect(page.getByRole('alert')).toContainText('output limit');
+  await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',limited);await page.reload();await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();
+  await page.getByRole('button',{name:'New conversation'}).click();
   await page.getByLabel('Message').fill('Interrupted example');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Partial response')).toBeVisible();

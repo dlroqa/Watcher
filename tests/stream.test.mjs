@@ -44,3 +44,20 @@ test('stream parser rejects malformed UTF-8 and sanitized malformed events',asyn
   for(const event of ['not-json private-fixture','null','[]'])await assert.rejects(readChatStream(stream([`data: ${event}\n\n`]),()=>{}),error=>/invalid stream event/.test(error.message)&&!error.message.includes('private-fixture'));
   await assert.rejects(readChatStream(stream(['data: {"choices":[{"delta":{"content":[{"text":"fixture"}]}}]}\n\ndata: [DONE]\n\n']),()=>{}),/unsupported non-text/);
 });
+
+
+test('output limits and provider filtering preserve partial text as incomplete',async()=>{
+  for(const reason of ['length','content_filter']){
+    const seen=[];const input=stream([`data: ${JSON.stringify({choices:[{delta:{content:'partial'},finish_reason:reason}]})}\n\ndata: [DONE]\n\n`]);
+    await assert.rejects(readChatStream(input,value=>seen.push(value)),reason==='length'?/output limit/:/filtered/);
+    assert.deepEqual(seen,['partial']);
+  }
+});
+
+test('provider tool requests are never mistaken for completed text',async()=>{
+  for(const delta of [{tool_calls:[{index:0,function:{name:'sensitive-tool'}}]},{function_call:{name:'sensitive-tool'}}]){
+    const data=JSON.stringify({choices:[{delta,finish_reason:null}]});
+    await assert.rejects(readChatStream(stream([`data: ${data}\n\ndata: [DONE]\n\n`]),()=>{}),error=>/automatic tool execution is not available/.test(error.message)&&!error.message.includes('sensitive-tool'));
+  }
+  await assert.rejects(readChatStream(stream(['data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n']),()=>{}),/automatic tool execution/);
+});
