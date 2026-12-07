@@ -98,7 +98,7 @@ test('administrator confirms a bounded model check and records only matching evi
     assert.equal((await app.inject({method:'POST',url,headers:ah,payload:{confirm:true}})).statusCode,503);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
     const checked=await app.inject({method:'POST',url,headers:ah,payload:{confirm:true}});assert.equal(checked.statusCode,200);assert.ok(!checked.body.includes('private fixture response'));assert.ok(!checked.body.includes('private-key'));
-    assert.equal(seen.body.max_tokens,16);assert.deepEqual(seen.body.messages,[{role:'user',content:'Reply with the word READY.'}]);
+    assert.equal(seen.body.max_tokens,64);assert.deepEqual(seen.body.messages,[{role:'user',content:'Reply with the word READY.'}]);
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,1);
     let models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;
     assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);assert.ok(models[0].capabilities.checkedAt);

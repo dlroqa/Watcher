@@ -26,7 +26,7 @@ try{
   if(checked.statusCode!==200){
     // A second synthetic request supplies a sanitized category for CI debugging;
     // neither the generated text nor raw engine errors are printed.
-    try{const transport=createLocalInferenceTransport({socketPath});const stream=await transport({body:{model:process.env.ENGINE_MODEL,messages:[{role:'user',content:'Reply with the word READY.'}],stream:true,max_tokens:16}});await checkSyntheticStream(stream);console.error('Diagnostic: synthetic retry completed.');}
+    try{const transport=createLocalInferenceTransport({socketPath});const stream=await transport({body:{model:process.env.ENGINE_MODEL,messages:[{role:'user',content:'Reply with the word READY.'}],stream:true,max_tokens:64}});await checkSyntheticStream(stream);console.error('Diagnostic: synthetic retry completed.');}
     catch(error){const allowed=['Provider stopped at its output limit; the response is incomplete.','Provider filtered the response; it may be incomplete.','Provider requested a tool call; automatic tool execution is not available.','Provider returned unsupported non-text content.','Provider sent an invalid stream event.','Provider did not complete a text stream'];console.error('Diagnostic:',allowed.includes(error.message)?error.message:'other failure');}
   }
   assert.equal(checked.statusCode,200);
