@@ -458,6 +458,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     return reply.header('cache-control','no-store').code(201).send({id,token,expiresAt});
   });
   const getSetting=(key,fallback)=>Number(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??fallback);
+  const modelAccessSql="(NOT EXISTS(SELECT 1 FROM model_restrictions r WHERE r.model_id=m.id) OR EXISTS(SELECT 1 FROM model_access_grants g WHERE g.model_id=m.id AND g.user_id=?))";
   const checkConfiguration=id=>db.prepare("SELECT m.id,m.model_id,m.enabled AS model_enabled,p.id AS provider_id,p.enabled AS provider_enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=?").get(id);
   const checkFingerprint=config=>createHash('sha256').update(JSON.stringify([config.provider_id,config.model_id,config.endpoint,config.credential_ciphertext,config.is_local,config.output_limit_parameter,config.is_local?localInferenceSocket:'',config.provider_epoch])).digest('hex');
   const modelMetadata=rows=>{const byModel=new Map(rows.map(row=>[row.id,[]])),checks=new Map();for(const item of db.prepare('SELECT model_id,capability FROM model_capabilities ORDER BY capability').all())byModel.get(item.model_id)?.push(item.capability);for(const item of db.prepare('SELECT model_id,config_hash,checked_at FROM model_checks').all()){if(byModel.has(item.model_id)){const config=checkConfiguration(item.model_id);if(config?.model_enabled&&config.provider_enabled&&item.config_hash===checkFingerprint(config))checks.set(item.model_id,item.checked_at);}}return rows.map(row=>({...row,capabilities:{declared:byModel.get(row.id),verified:checks.has(row.id)?['streaming_chat']:[],checkedAt:checks.get(row.id)??null}}));};
@@ -519,6 +520,28 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     return {models:modelMetadata(db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id))};
+  });
+  app.get('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
+    if(!db.prepare('SELECT 1 FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id))return reply.code(404).send({error:'Model not found'});
+    return {restricted:!!db.prepare('SELECT 1 FROM model_restrictions WHERE model_id=?').get(request.params.modelId),userIds:db.prepare('SELECT user_id FROM model_access_grants WHERE model_id=? ORDER BY user_id').all(request.params.modelId).map(row=>row.user_id)};
+  });
+  app.put('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||typeof body.restricted!=='boolean'||!Array.isArray(body.userIds)||body.userIds.length>1000||body.userIds.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(body.userIds).size!==body.userIds.length||(!body.restricted&&body.userIds.length))return reply.code(400).send({error:'Invalid model access policy'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!db.prepare('SELECT 1 FROM models WHERE id=? AND provider_id=?').get(request.params.modelId,request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      const account=db.prepare('SELECT suspended FROM users WHERE id=?');
+      for(const id of body.userIds){const row=account.get(id);if(!row||row.suspended){db.exec('ROLLBACK');return reply.code(400).send({error:'Model access requires active accounts'});}}
+      const existing=new Set(db.prepare('SELECT user_id FROM model_access_grants WHERE model_id=?').all(request.params.modelId).map(row=>row.user_id)),desired=new Set(body.userIds);
+      const remove=db.prepare('DELETE FROM model_access_grants WHERE model_id=? AND user_id=?'),add=db.prepare('INSERT INTO model_access_grants(model_id,user_id) VALUES(?,?)');
+      for(const id of existing)if(!desired.has(id))remove.run(request.params.modelId,id);
+      for(const id of desired)if(!existing.has(id))add.run(request.params.modelId,id);
+      if(body.restricted)db.prepare('INSERT OR IGNORE INTO model_restrictions(model_id) VALUES(?)').run(request.params.modelId);
+      else db.prepare('DELETE FROM model_restrictions WHERE model_id=?').run(request.params.modelId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.access:${request.params.modelId}`,Date.now());
+      db.exec('COMMIT');return {restricted:body.restricted,userIds:[...body.userIds].sort()};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/providers/:id/models/:modelId/capabilities',{preHandler:admin},async(request,reply)=>{
     const body=request.body,allowed=['chat','vision','tools','embeddings'];
@@ -647,8 +670,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/models',async(request,reply)=>{
-    if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie])) return reply.code(401).send({error:'Authentication required'});
-    return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) ORDER BY p.name,m.model_id').all(Number(!!localProvider)))};
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
+    return {models:modelMetadata(db.prepare(`SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id))};
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
@@ -661,9 +685,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/memory/embedding-models',async(request,reply)=>{
     reply.header('cache-control','no-store');
-    if(!sessionUser(db,cookies(request.headers.cookie)[sessionCookie]))return reply.code(401).send({error:'Authentication required'});
+    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+    if(!user)return reply.code(401).send({error:'Authentication required'});
     if(!enableLocalEmbeddings||!localTransport)return {models:[]};
-    return {models:db.prepare("SELECT m.id,m.model_id,p.name AS provider,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 ORDER BY p.name,m.model_id").all()};
+    return {models:db.prepare(`SELECT m.id,m.model_id,p.name AS provider,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(user.id)};
   });
   app.post('/api/memory/embeddings',async(request,reply)=>{
     reply.header('cache-control','no-store');
@@ -673,7 +698,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['model','text','confirm','expectedEpoch'].includes(k))||body.confirm!==true||typeof body.model!=='string'||typeof body.text!=='string'||!body.text||body.text.length>16000||(body.expectedEpoch!==undefined&&(!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)))return reply.code(400).send({error:'Invalid embedding request'});
     if(!enableLocalEmbeddings||!localTransport)return reply.code(503).send({error:'Local embeddings are not configured'});
-    const selection=()=>db.prepare("SELECT m.model_id,m.provider_id,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(body.model);
+    const selection=()=>db.prepare(`SELECT m.model_id,m.provider_id,COALESCE(e.epoch,0) AS epoch FROM models m JOIN providers p ON p.id=m.provider_id JOIN local_providers l ON l.provider_id=p.id JOIN model_capabilities c ON c.model_id=m.id AND c.capability='embeddings' LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(body.model,user.id);
     const selected=selection();if(!selected)return reply.code(404).send({error:'Embedding model unavailable'});
     if(body.expectedEpoch!==undefined&&body.expectedEpoch!==selected.epoch)return reply.code(409).send({error:'Embedding model changed; reload models and rebuild the index'});
     const day=new Date().toISOString().slice(0,10),usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
@@ -696,7 +721,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare("SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1").get(model);
+    const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
@@ -713,7 +738,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const checkSession=()=>{
       let active=false;
       try{
-        const current=db.prepare('SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1').get(model);
+        const current=db.prepare(`SELECT p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
         active=sessionUser(db,token)?.id===user.id&&!!current&&current.endpoint===selected.endpoint&&current.credential_ciphertext===selected.credential_ciphertext&&current.is_local===selected.is_local&&current.epoch===selected.epoch&&current.provider_epoch===selected.provider_epoch;
       }catch{}
       if(!active){controller.abort();upstream?.destroy();bounded?.destroy(new Error('Session or provider access changed'));}
@@ -721,6 +746,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const timer=setInterval(checkSession,1000);timer.unref();
     let cleaned=false;
     const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
+    checkSession();
+    if(controller.signal.aborted){cleanup();return reply.code(403).send({error:'Session or model access changed'});}
     try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
@@ -803,7 +830,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(count<=1){db.exec('ROLLBACK');return reply.code(409).send({error:'At least one active administrator is required'});}
       }
       db.prepare('UPDATE users SET role=?,suspended=? WHERE id=?').run(role,suspended,user.id);
-      if(suspended){db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);revokeAllConnectorGrants(db,user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);}
+      if(suspended){db.prepare('INSERT INTO auth_epochs(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1').run(user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);revokeAllConnectorGrants(db,user.id);db.prepare('DELETE FROM mcp_grants WHERE user_id=?').run(user.id);db.prepare('DELETE FROM model_access_grants WHERE user_id=?').run(user.id);}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`user.update:${user.id}`,Date.now());
       db.exec('COMMIT');
       return {user:{id:user.id,username:user.username,role,suspended}};

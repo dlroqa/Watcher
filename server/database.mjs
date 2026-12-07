@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=25;
+export const CURRENT_SCHEMA_VERSION=26;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -71,6 +71,25 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES providers(id), model_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS model_capabilities(model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,capability TEXT NOT NULL CHECK(capability IN ('chat','vision','tools','embeddings')),PRIMARY KEY(model_id,capability));
   CREATE TABLE IF NOT EXISTS model_security_epochs(model_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS model_restrictions(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS model_access_grants(model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(model_id,user_id));
+  CREATE INDEX IF NOT EXISTS model_access_grants_user ON model_access_grants(user_id);
+  CREATE TRIGGER IF NOT EXISTS model_access_restrict_insert AFTER INSERT ON model_restrictions BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_access_restrict_delete AFTER DELETE ON model_restrictions BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_access_grant_insert AFTER INSERT ON model_access_grants BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_access_grant_delete AFTER DELETE ON model_access_grants BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_access_grant_update AFTER UPDATE ON model_access_grants BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TRIGGER IF NOT EXISTS model_epoch_insert AFTER INSERT ON models BEGIN
     INSERT INTO model_security_epochs VALUES(NEW.id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
   END;
@@ -176,6 +195,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(23);
   INSERT OR IGNORE INTO schema_migrations VALUES(24);
   INSERT OR IGNORE INTO schema_migrations VALUES(25);
+  INSERT OR IGNORE INTO schema_migrations VALUES(26);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

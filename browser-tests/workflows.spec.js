@@ -356,6 +356,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Credential removed.')).toBeVisible();await expect(cloudCard.getByText('No API key configured')).toBeVisible();
   await page.getByLabel('New credential for Test provider').fill('browser-test-key');await cloudCard.getByRole('button',{name:'Replace key'}).click();
   await expect(page.getByText('Credential replaced.')).toBeVisible();await expect(cloudCard.getByText('API key configured')).toBeVisible();
+  await cloudCard.getByText('Account access for test-model').click();
+  const modelPolicy=cloudCard.getByLabel('Access policy for test-model');await expect(modelPolicy).toBeEnabled();await modelPolicy.selectOption('restricted');
+  await cloudCard.getByLabel('Model test-model access for browseradmin').check();await cloudCard.getByRole('button',{name:'Save model access'}).click();
+  await expect(page.getByText('Model access saved.')).toBeVisible();await expect(modelPolicy).toHaveValue('restricted');await expect(modelPolicy).toBeEnabled();
+  await modelPolicy.selectOption('all');await cloudCard.getByRole('button',{name:'Save model access'}).click();await expect(modelPolicy).toHaveValue('all');await expect(modelPolicy).toBeEnabled();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Disable model'}).click();
   await expect(page.getByText('Model disabled.')).toBeVisible();
   await page.locator('.provider').filter({has:page.getByText('Test provider',{exact:true})}).getByRole('button',{name:'Enable model'}).click();
