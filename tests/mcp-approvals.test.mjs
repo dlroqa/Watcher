@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabase} from '../server/database.mjs';
-import {createUser,issueSession} from '../server/auth.mjs';
+import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 
 test('MCP approvals bind arguments and security state, expire and cannot be replayed',async()=>{
@@ -27,5 +27,25 @@ test('MCP approvals bind arguments and security state, expire and cannot be repl
     ticket=await approve();db.prepare('UPDATE mcp_approvals SET expires_at=0').run();assert.equal((await invoke(ticket)).statusCode,409);assert.equal(calls,1);
     for(let i=0;i<10;i++)await approve();
     assert.equal((await app.inject({method:'POST',url:'/api/mcp-connections/first/approvals',headers:one,payload:details})).statusCode,429);
+  }finally{await app.close();}
+});
+
+
+test('revocation promptly removes only affected pending MCP approvals',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    for(const id of ['first','second']){db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run(id,id,'https://example.com/mcp');for(const actor of [user,other])db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run(id,actor.id,admin.id,Date.now());}
+    const token1=issueSession(db,user.id),token2=issueSession(db,user.id),token3=issueSession(db,other.id),payload={name:'fixture',arguments:{},reviewHash:'0'.repeat(64)};
+    const approve=async(id,token)=>{const response=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/approvals`,headers:{cookie:`watcher_session=${token}`,'x-watcher-request':'1'},payload});assert.equal(response.statusCode,201);};
+    await approve('first',token1);await approve('first',token2);await approve('second',token1);await approve('first',token3);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,4);
+    revokeSession(db,token1);assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,2);
+    await approve('second',token2);db.prepare('DELETE FROM mcp_grants WHERE connection_id=? AND user_id=?').run('first',user.id);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,2);
+    db.prepare('UPDATE mcp_connections SET endpoint=? WHERE id=?').run('https://other.example/mcp','first');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,1);
+    db.prepare('UPDATE mcp_connections SET name=? WHERE id=?').run('renamed','second');assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,1);
+    db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run('changed','second');assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,0);
   }finally{await app.close();}
 });

@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=24;
+export const CURRENT_SCHEMA_VERSION=25;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -135,6 +135,20 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS mcp_approvals(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_hash TEXT NOT NULL,connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,context_hash TEXT NOT NULL,expires_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS mcp_approvals_expiry ON mcp_approvals(expires_at);
   CREATE INDEX IF NOT EXISTS mcp_approvals_user ON mcp_approvals(user_id);
+  CREATE INDEX IF NOT EXISTS mcp_approvals_session ON mcp_approvals(session_hash);
+  CREATE INDEX IF NOT EXISTS mcp_approvals_connection_user ON mcp_approvals(connection_id,user_id);
+  CREATE TRIGGER IF NOT EXISTS mcp_approval_session_delete AFTER DELETE ON sessions BEGIN
+    DELETE FROM mcp_approvals WHERE session_hash=OLD.token_hash;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_approval_grant_delete AFTER DELETE ON mcp_grants BEGIN
+    DELETE FROM mcp_approvals WHERE connection_id=OLD.connection_id AND user_id=OLD.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_approval_grant_update AFTER UPDATE ON mcp_grants BEGIN
+    DELETE FROM mcp_approvals WHERE (connection_id=OLD.connection_id AND user_id=OLD.user_id) OR (connection_id=NEW.connection_id AND user_id=NEW.user_id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_approval_connection_update AFTER UPDATE OF endpoint,credential_ciphertext ON mcp_connections WHEN OLD.endpoint IS NOT NEW.endpoint OR OLD.credential_ciphertext IS NOT NEW.credential_ciphertext BEGIN
+    DELETE FROM mcp_approvals WHERE connection_id=NEW.id;
+  END;
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS mcp_leases(id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
@@ -161,6 +175,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(22);
   INSERT OR IGNORE INTO schema_migrations VALUES(23);
   INSERT OR IGNORE INTO schema_migrations VALUES(24);
+  INSERT OR IGNORE INTO schema_migrations VALUES(25);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
