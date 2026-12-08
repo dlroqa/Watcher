@@ -249,3 +249,35 @@ test('vault commits remain usable when cross-tab notifications fail',async({page
   });
   expect(result).toEqual({one:{text:'saved despite blocked channel'},two:{text:'saved despite post failure'},again:{text:'saved despite post failure'}});
 });
+
+
+test('writes committing after lock notify other instances and locked listings do not return',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const results=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple',results=[];
+    for(const mode of ['put','replace','delete','deleteIfUnchanged']){
+      const vault=await createMemoryVault(mode,password);await vault.put('note',{text:'before'});
+      const other=await unlockMemoryVault(mode,password);let notified;const changed=new Promise(resolve=>{notified=resolve;});other.onChange(notified);
+      const method=mode==='put'||mode==='replace'?'put':'delete',original=IDBObjectStore.prototype[method];let locked=false;
+      IDBObjectStore.prototype[method]=function(...args){const request=original.apply(this,args);if(this.name==='records'&&!locked){locked=true;vault.lock();}return request;};
+      try{
+        if(mode==='put')await vault.put('note',{text:'after'});
+        else if(mode==='replace')await vault.replace('note',{text:'before'},{text:'after'});
+        else if(mode==='delete')await vault.delete('note');
+        else await vault.deleteIfUnchanged('note',{text:'before'});
+      }finally{IDBObjectStore.prototype[method]=original;}
+      const notifiedAfterCommit=await Promise.race([changed.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);
+      const value=await other.get('note');other.lock();results.push({mode,locked,notifiedAfterCommit,value});
+    }
+    const listing=await createMemoryVault('listing',password);await listing.put('one',{text:'private'});
+    const pending=listing.listIds().then(()=>false,error=>/locked/.test(error.message));listing.lock();const listingRejected=await pending;
+    return {results,listingRejected};
+  });
+  expect(results).toEqual({results:[
+    {mode:'put',locked:true,notifiedAfterCommit:true,value:{text:'after'}},
+    {mode:'replace',locked:true,notifiedAfterCommit:true,value:{text:'after'}},
+    {mode:'delete',locked:true,notifiedAfterCommit:true,value:null},
+    {mode:'deleteIfUnchanged',locked:true,notifiedAfterCommit:true,value:null}
+  ],listingRejected:true});
+});

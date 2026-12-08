@@ -101,7 +101,7 @@ class MemoryVault{
   constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=openChannel();}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
   onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};try{this.#channel?.addEventListener('message',handler);}catch{}return ()=>{try{this.#channel?.removeEventListener('message',handler);}catch{}};}
-  #notify(){try{this.#channel?.postMessage({type:'changed',account:this.#account});}catch{}}
+  #notify(){if(!this.#channel){announce(this.#account);return;}try{this.#channel.postMessage({type:'changed',account:this.#account});}catch{}}
   lock(){this.#key=null;closeChannel(this.#channel);this.#channel=null;this.#db.close();}
   async put(id,value){
     identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
@@ -153,7 +153,7 @@ class MemoryVault{
     this.#key=key;this.#stamp=safeStamp(metadata);this.#notify();
   }
   async listIds(){
-    this.#unlocked();return new Promise((resolve,reject)=>{const ids=[],tx=this.#db.transaction('records'),range=IDBKeyRange.bound([this.#account,''],[this.#account,[]],false,true),request=tx.objectStore('records').openKeyCursor(range);request.onsuccess=()=>{const cursor=request.result;if(cursor){ids.push(cursor.primaryKey[1]);cursor.continue();}else resolve(ids);};request.onerror=()=>reject(request.error);});
+    this.#unlocked();return new Promise((resolve,reject)=>{const ids=[],tx=this.#db.transaction('records'),range=IDBKeyRange.bound([this.#account,''],[this.#account,[]],false,true),request=tx.objectStore('records').openKeyCursor(range);request.onsuccess=()=>{if(!this.#key){reject(new Error('Vault is locked'));return;}const cursor=request.result;if(cursor){ids.push(cursor.primaryKey[1]);cursor.continue();}else resolve(ids);};request.onerror=()=>reject(request.error);});
   }
   async exportBackup(){
     const key=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
