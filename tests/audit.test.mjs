@@ -41,3 +41,21 @@ test('account and provider changes roll back if auditing fails',async()=>{
     assert.equal(db.prepare('SELECT enabled FROM providers WHERE id=?').get(provider).enabled,0);
   } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
 });
+
+
+test('audit category filters are admin-only and paginate within the chosen category',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`};
+    const insert=db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)');
+    for(let i=0;i<55;i++){insert.run(admin.id,`provider.fixture:${i}`,Date.now());insert.run(admin.id,`mcp.fixture:${i}`,Date.now());}
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/audit?category=provider',headers:{cookie:`watcher_session=${issueSession(db,user.id)}`}})).statusCode,403);
+    for(const category of ['provider%25','unknown','provider&category=mcp'])assert.equal((await app.inject({method:'GET',url:`/api/admin/audit?category=${category}`,headers})).statusCode,400);
+    const first=(await app.inject({method:'GET',url:'/api/admin/audit?category=provider',headers})).json();
+    assert.equal(first.events.length,50);assert.ok(first.nextBefore);assert.ok(first.events.every(event=>event.action.startsWith('provider.')));
+    const second=(await app.inject({method:'GET',url:`/api/admin/audit?category=provider&before=${first.nextBefore}`,headers})).json();
+    assert.equal(second.events.length,5);assert.equal(second.nextBefore,null);assert.ok(second.events.every(event=>event.action.startsWith('provider.')));
+    assert.equal(new Set([...first.events,...second.events].map(event=>event.id)).size,55);
+  }finally{await app.close();}
+});

@@ -222,9 +222,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/admin/users',{preHandler:admin},async()=>({users:db.prepare('SELECT u.id,u.username,u.role,u.suspended,q.daily_request_limit FROM users u LEFT JOIN user_quotas q ON q.user_id=u.id ORDER BY u.username').all()}));
   app.get('/api/admin/audit',{preHandler:admin},async(request,reply)=>{
-    const before=request.query.before;
-    if(before!==undefined&&(!/^[1-9][0-9]*$/.test(before)||!Number.isSafeInteger(Number(before))))return reply.code(400).send({error:'Invalid audit cursor'});
-    const rows=db.prepare('SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? ORDER BY a.id DESC LIMIT 51').all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before));
+    const {before,category}=request.query;
+    if(before!==undefined&&(typeof before!=='string'||!/^[1-9][0-9]*$/.test(before)||!Number.isSafeInteger(Number(before))))return reply.code(400).send({error:'Invalid audit cursor'});
+    if(category!==undefined&&!['user','session','invitation','provider','model','mcp','connector','settings'].includes(category))return reply.code(400).send({error:'Invalid audit category'});
+    const rows=db.prepare('SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? AND (? IS NULL OR a.action LIKE ?) ORDER BY a.id DESC LIMIT 51').all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before),category??null,category?`${category}.%`:null);
     const more=rows.length>50,events=rows.slice(0,50);
     return {events,nextBefore:more?events.at(-1).id:null};
   });

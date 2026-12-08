@@ -452,6 +452,11 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Usage limits saved.')).toBeVisible();
   await page.getByRole('button',{name:'Refresh activity'}).click();
   await expect(page.getByText('settings.usage_limits').first()).toBeVisible();
+  await page.getByLabel('Audit category').selectOption('provider');
+  await expect(page.getByText('settings.usage_limits')).toHaveCount(0);
+  await page.getByRole('button',{name:'Refresh activity'}).click();
+  await expect(page.getByText(/^provider\.create:/).first()).toBeVisible();
+  await expect(page.getByText('settings.usage_limits')).toHaveCount(0);
   await page.getByLabel('Daily limit for browseruser').fill('75');
   await page.locator('.account-settings').filter({hasText:'browseruser'}).getByRole('button',{name:'Save account limit'}).click();
   await expect(page.getByText('Account limit updated.')).toBeVisible();
