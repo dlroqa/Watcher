@@ -29,6 +29,13 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');
   await page.getByLabel('Confirm passphrase for new vault').fill('correct horse battery staple');
   await page.getByRole('button',{name:'Create vault'}).click();
+  await page.getByLabel('New memory').fill('Temporary reset memory');await page.getByRole('button',{name:'Save memory'}).click();await expect(page.getByText('Temporary reset memory')).toBeVisible();
+  await page.getByRole('button',{name:'Lock vault'}).click();await page.getByText('Reset a forgotten vault').click();
+  const reset=page.getByRole('button',{name:'Reset local vault'});await expect(reset).toBeDisabled();await page.getByLabel('Confirm vault reset').fill('DELETE');
+  page.once('dialog',dialog=>dialog.dismiss());await reset.click();await expect(page.getByLabel('Confirm vault reset')).toHaveValue('DELETE');
+  page.once('dialog',dialog=>dialog.accept());await reset.click();await expect(page.getByText('Local vault removed. You can create a new vault or restore an encrypted backup.')).toBeVisible();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');await page.getByLabel('Confirm passphrase for new vault').fill('correct horse battery staple');await page.getByRole('button',{name:'Create vault'}).click();
+  await expect(page.getByText('Temporary reset memory')).toHaveCount(0);
   await page.getByLabel('New memory').fill('A private saved fact');
   await page.getByRole('button',{name:'Save memory'}).click();
   await expect(page.getByText('A private saved fact')).toBeVisible();

@@ -38,6 +38,14 @@ function commitRotation(db,account,stamp,records,metadata,replacements){return n
   tx.oncomplete=resolve;tx.onabort=()=>reject(changed?new Error('Vault changed during passphrase rotation; try again.'):tx.error||new Error('Passphrase rotation failed'));
 });}
 
+// Removes this account's local vault atomically; it does not touch backups.
+export async function resetMemoryVault(account){
+  identifier(account);const db=await database();
+  try{await new Promise((resolve,reject)=>{const tx=db.transaction(['vaults','records'],'readwrite'),range=IDBKeyRange.bound([account,''],[account,[]],false,true);tx.objectStore('vaults').delete(account);tx.objectStore('records').delete(range);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Vault reset failed'));});}
+  finally{db.close();}
+  try{const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;channel?.postMessage({type:'changed',account});channel?.close();}catch{}
+}
+
 // Restores only into an empty account slot; all records and metadata are added atomically.
 export async function restoreMemoryVault(account,password,backup){
   identifier(account);passphrase(password);
@@ -52,10 +60,13 @@ export async function restoreMemoryVault(account,password,backup){
     const a=new Uint8Array(digest),b=new Uint8Array(restored);if(a.length!==b.length||a.some((v,i)=>v!==b[i]))throw 0;
     if(decoder.decode(await decrypt(key,account,'$verifier',verifier))!=='watcher-memory-vault-v1')throw 0;
   }catch{throw new Error('Unable to verify vault backup');}
-  const records=[],seen=new Set();
-  try{for(const item of payload.records){identifier(item.id);if(item.id==='$verifier'||seen.has(item.id))throw 0;seen.add(item.id);const encrypted=unpack(item,MAX_RECORD+16);JSON.parse(decoder.decode(await decrypt(key,account,item.id,encrypted)));records.push({account,id:item.id,...encrypted});}}catch{throw new Error('Unable to verify vault backup');}
+  // A fresh key prevents previously unlocked instances from writing after a
+  // reset and restoration of the same older backup.
+  const restoredSalt=crypto.getRandomValues(new Uint8Array(16)),restoredKey=await keyFor(password,restoredSalt),records=[],seen=new Set();
+  try{for(const item of payload.records){identifier(item.id);if(item.id==='$verifier'||seen.has(item.id))throw 0;seen.add(item.id);const encrypted=unpack(item,MAX_RECORD+16),plaintext=await decrypt(key,account,item.id,encrypted);JSON.parse(decoder.decode(plaintext));records.push({account,id:item.id,...await encrypt(restoredKey,account,item.id,plaintext)});}}catch{throw new Error('Unable to verify vault backup');}
+  const restoredVerifier=await encrypt(restoredKey,account,'$verifier',encoder.encode('watcher-memory-vault-v1'));
   const db=await database();
-  try{await new Promise((resolve,reject)=>{const tx=db.transaction(['vaults','records'],'readwrite'),vaults=tx.objectStore('vaults'),store=tx.objectStore('records'),range=IDBKeyRange.bound([account,''],[account,[]],false,true),existing=store.openKeyCursor(range);existing.onsuccess=()=>{if(existing.result){tx.abort();return;}vaults.add({account,version:1,iterations:ITERATIONS,salt,...verifier});for(const record of records)store.add(record);};tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Vault restore failed'));});}
+  try{await new Promise((resolve,reject)=>{const tx=db.transaction(['vaults','records'],'readwrite'),vaults=tx.objectStore('vaults'),store=tx.objectStore('records'),range=IDBKeyRange.bound([account,''],[account,[]],false,true),existing=store.openKeyCursor(range);existing.onsuccess=()=>{if(existing.result){tx.abort();return;}vaults.add({account,version:1,iterations:ITERATIONS,salt:restoredSalt,...restoredVerifier});for(const record of records)store.add(record);};tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Vault restore failed'));});}
   finally{db.close();}
 }
 

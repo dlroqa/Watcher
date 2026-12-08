@@ -186,6 +186,28 @@ test('concurrent vault writes respect the backup record limit',async({page})=>{
   expect(result).toEqual({statuses:['fulfilled','rejected'],count:1000,replacement:{text:'replacement'},sizeRejected:true,afterDeletion:{text:'after deletion'}});
 });
 
+test('vault reset is atomic, account-scoped and invalidates old instances after restore',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault,restoreMemoryVault,resetMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple';
+    const first=await createMemoryVault('alice',password);await first.put('one',{text:'original'});const backup=await first.exportBackup();
+    const old=await unlockMemoryVault('alice',password),other=await createMemoryVault('bob',password);await other.put('other',{text:'other account'});
+    const original=IDBObjectStore.prototype.delete;let aborted=false;
+    IDBObjectStore.prototype.delete=function(...args){const request=original.apply(this,args);if(this.name==='records')this.transaction.abort();return request;};
+    try{await resetMemoryVault('alice');}catch{aborted=true;}finally{IDBObjectStore.prototype.delete=original;}
+    const afterAbort=await first.get('one');let notified;const changed=new Promise(resolve=>{notified=resolve;});old.onChange(notified);
+    await resetMemoryVault('alice');const notification=await Promise.race([changed.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);
+    let rejectedAfterReset=false;try{await old.put('late',{text:'must not persist'});}catch{rejectedAfterReset=true;}
+    const otherValue=await other.get('other');await restoreMemoryVault('alice',password,backup);
+    let rejectedAfterRestore=false;try{await old.put('late',{text:'must not persist'});}catch{rejectedAfterRestore=true;}
+    let deleteRejected=false;try{await old.delete('one');}catch{deleteRejected=true;}
+    const restored=await unlockMemoryVault('alice',password),value=await restored.get('one'),late=await restored.get('late');
+    first.lock();old.lock();other.lock();restored.lock();return {aborted,afterAbort,notification,rejectedAfterReset,rejectedAfterRestore,deleteRejected,otherValue,value,late};
+  });
+  expect(result).toEqual({aborted:true,afterAbort:{text:'original'},notification:true,rejectedAfterReset:true,rejectedAfterRestore:true,deleteRejected:true,otherValue:{text:'other account'},value:{text:'original'},late:null});
+});
+
 test('encrypted backup restores atomically and rejects wrong passwords or tampering',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
