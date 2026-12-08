@@ -83,3 +83,32 @@ test('connector enforces limits on the same serialized input the adapter receive
  assert.equal(await r.execute('test',input,{actorId:'a',environment:'browser',grants:['test']}),true);
  assert.deepEqual(received,{visible:'bounded'});
 });
+
+test('version 2 operations enforce trusted grants and detached input and output schemas',async()=>{
+ const r=new ConnectorRegistry();let calls=0,seenContext;
+ const operation={id:'search',description:'Find an item',effect:'read-only',inputSchema:{type:'object',properties:{query:{type:'string',maxLength:8}},required:['query'],additionalProperties:false},outputSchema:{type:'object',properties:{count:{type:'integer',minimum:0}},required:['count'],additionalProperties:false}};
+ const context={actorId:'a',environment:'browser',grants:['test'],operationGrants:['search']};
+ r.register({...manifest,version:2,operations:[operation]},{execute:async(input,ctx)=>{calls++;seenContext=ctx;return {count:input.query==='bad'? -1:1};}});
+ operation.inputSchema.properties.query.maxLength=100;
+ const listed=r.list();listed[0].operations[0].inputSchema.properties.query.maxLength=100;
+ assert.equal(r.list()[0].operations[0].inputSchema.properties.query.maxLength,8);
+ await assert.rejects(r.execute('test',{query:'ok'},context),/denied/);
+ await assert.rejects(r.executeOperation('test','search',{query:'ok'},{...context,operationGrants:[]}),/denied/);
+ await assert.rejects(r.executeOperation('test','missing',{query:'ok'},{...context,operationGrants:['missing']}),/unavailable/);
+ await assert.rejects(r.executeOperation('test','search',{query:'too long for limit'},context),/input/);
+ await assert.rejects(r.executeOperation('test','search',{query:'ok',extra:true},context),/input/);
+ assert.equal(calls,0);
+ assert.deepEqual(await r.executeOperation('test','search',{query:'ok'},context),{count:1});
+ assert.equal(seenContext.operationId,'search');assert.equal('operationGrants' in seenContext,false);
+ await assert.rejects(r.executeOperation('test','search',{query:'bad'},context),/output/);
+});
+
+test('version 2 rejects unsafe, malformed and oversized schemas at registration',()=>{
+ const valid={id:'run',description:'Run',effect:'unknown',inputSchema:{type:'object'},outputSchema:{type:'object'}};
+ for(const operation of [
+  {...valid,inputSchema:undefined},{...valid,outputSchema:{type:'invalid'}},
+  {...valid,inputSchema:{$async:true,type:'object'}},{...valid,inputSchema:{$ref:'https://example.com/schema'}},
+  {...valid,inputSchema:{type:'object',description:'x'.repeat(16384)}}
+ ])assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[operation]}),/Invalid connector operation schema/);
+ assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[]}),/Invalid connector operations/);
+});
