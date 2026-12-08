@@ -4,3 +4,5 @@
 .account{flex-wrap:wrap}.account button{white-space:nowrap}
 
 .model-controls{display:flex;align-items:end;gap:8px;min-width:0}.model-refresh{background:#202621;border:1px solid #343d35;color:#dbe4d9;border-radius:8px;padding:8px;font-size:11px;white-space:nowrap}@media(max-width:700px){.model-controls{gap:4px}.model-refresh{white-space:normal;max-width:65px;padding:5px}}
+
+.message-memory{background:transparent;color:#c6d9c3;border:1px solid #435044;border-radius:7px;padding:6px 10px;font-size:12px}.message-memory:disabled{opacity:.45;cursor:not-allowed}

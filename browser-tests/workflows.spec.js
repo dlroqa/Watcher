@@ -163,6 +163,18 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Message').fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Save message 1 to encrypted memories'})).toBeEnabled();
+  await page.getByRole('button',{name:'Save message 1 to encrypted memories'}).click();
+  await expect(page.getByRole('status')).toContainText('The selected conversation text is a draft');
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('a different long passphrase');
+  await page.getByRole('button',{name:'Unlock vault'}).click();
+  await expect(page.getByLabel('New memory')).toHaveValue('A browser test question');
+  await page.getByLabel('New memory').fill('Reviewed conversation memory');
+  await page.getByRole('button',{name:'Save memory'}).click();
+  await expect(page.getByText('Memory saved on this device.')).toBeVisible();
+  await expect(page.getByText('Reviewed conversation memory')).toBeVisible();
+  await page.getByRole('button',{name:'Back to chat'}).click();
+  await expect(page.getByText('Hello from Watcher')).toBeVisible();
   if(testInfo.project.name==='mobile'){
     await page.getByRole('button',{name:'Hide navigation'}).click();
     await expect(page.getByRole('button',{name:'Show navigation'})).toHaveAttribute('aria-expanded','false');
