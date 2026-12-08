@@ -23,6 +23,9 @@ test('synthetic checks reject events that chat cannot complete',async()=>{
   const rejected=['null','[]','not-json private fixture',JSON.stringify({error:{message:'private fixture'}}),
     JSON.stringify({}),JSON.stringify({choices:'invalid'}),JSON.stringify({choices:[null]}),JSON.stringify({choices:[{}]}),
     JSON.stringify({choices:[{delta:'invalid'}]}),JSON.stringify({choices:[{delta:{tool_calls:{name:'private fixture'}}}]}),
+    JSON.stringify({choices:[{delta:{content:'one'}},{delta:{content:'private fixture'}}]}),
+    JSON.stringify({choices:[{index:1,delta:{content:'private fixture'}}]}),
+    JSON.stringify({choices:[{index:0,delta:{role:'private fixture'}}]}),
     JSON.stringify({choices:[{delta:{refusal:'private fixture refusal'}}]}),
     JSON.stringify({choices:[{delta:{refusal:{secret:'private fixture'}}}]}),
     JSON.stringify({choices:[{delta:{content:[{text:'private fixture'}]}}]}),
@@ -41,7 +44,7 @@ test('older synthetic evidence is not treated as verified under stricter checks'
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v4','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
+    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v5','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
     db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
     const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
     assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);

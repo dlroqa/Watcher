@@ -90,3 +90,18 @@ test('unrecognized and malformed finish reasons do not silently complete',async(
   const malformed=JSON.stringify({choices:[{delta:{},finish_reason:{secret:'private-fixture'}}]});
   await assert.rejects(readChatStream(stream([`data: ${malformed}\n\n`]),()=>{}),error=>/invalid stream event/.test(error.message)&&!error.message.includes('private-fixture'));
 });
+
+
+test('ambiguous choices and unexpected roles cannot silently complete',async()=>{
+  for(const [event,message] of [
+    [{choices:[{index:0,delta:{content:'one'}},{index:1,delta:{content:'private-fixture'}}]},/multiple choices/],
+    [{choices:[{index:1,delta:{content:'private-fixture'}}]},/unexpected choice/],
+    [{choices:[{index:0,delta:{role:'private-fixture',content:'hidden'}}]},/unexpected role/],
+    [{choices:[{index:'0',delta:{content:'private-fixture'}}]},/unexpected choice/]
+  ]){
+    const seen=[],input=stream(['data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n',`data: ${JSON.stringify(event)}\n\n`,'data: [DONE]\n\n']);
+    await assert.rejects(readChatStream(input,value=>seen.push(value)),error=>message.test(error.message)&&!error.message.includes('private-fixture'));
+    assert.deepEqual(seen,['partial']);
+  }
+  assert.equal(await readChatStream(stream(['data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n']),()=>{}),'ok');
+});

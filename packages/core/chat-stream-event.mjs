@@ -9,11 +9,14 @@ export function parseChatEvent(data){
   const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
   if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,refusal:undefined,issue:null};}
   if(!Array.isArray(parsed.choices))throw new Error('Provider sent an invalid stream event.');
+  if(parsed.choices.length>1)throw new Error('Provider returned multiple choices; the response is incomplete.');
   const choice=parsed.choices[0];
   if(parsed.choices.length&&!object(choice))throw new Error('Provider sent an invalid stream event.');
+  if(choice?.index!=null&&choice.index!==0)throw new Error('Provider returned an unexpected choice; the response is incomplete.');
   if(choice?.finish_reason!=null&&typeof choice.finish_reason!=='string')throw new Error('Provider sent an invalid stream event.');
   const delta=choice?.delta;
   if(delta!=null&&!object(delta))throw new Error('Provider sent an invalid stream event.');
+  if(delta?.role!=null&&delta.role!=='assistant')throw new Error('Provider returned an unexpected role; the response is incomplete.');
   if(choice&&delta==null&&choice.finish_reason==null)throw new Error('Provider sent an invalid stream event.');
   if(delta?.tool_calls!=null&&!Array.isArray(delta.tool_calls))throw new Error('Provider sent an invalid stream event.');
   const content=delta?.content,refusal=delta?.refusal;
