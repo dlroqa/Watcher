@@ -340,6 +340,10 @@ test('administrator creates an account through the interface',async({page},testI
   await access.click();await expect(access).not.toBeChecked();
   const ownAccess=page.getByLabel(`MCP access for browseradmin to ${connectionName}`);
   await ownAccess.click();await expect(ownAccess).toBeChecked();
+  await connectionCard.getByText('Tool access for browseradmin',{exact:true}).click();const accountPolicy=page.getByLabel(`Account tool policy for browseradmin on ${connectionName}`);await expect(accountPolicy).toBeEnabled();
+  await accountPolicy.selectOption('selected');await page.getByLabel(`Allowed tools for browseradmin on ${connectionName}`).fill('fixture_tool');
+  await connectionCard.getByRole('button',{name:'Save account tool policy'}).click();await expect(connectionCard.getByText('Account tool policy saved.')).toBeVisible();
+
   await page.getByRole('button',{name:'Back to chat'}).click();
   await page.getByRole('button',{name:'MCP connections'}).click();
   await page.getByRole('button',{name:'Discover tools'}).click();

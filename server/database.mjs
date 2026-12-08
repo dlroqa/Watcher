@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=28;
+export const CURRENT_SCHEMA_VERSION=29;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -206,6 +206,34 @@ export function openDatabase(path) {
     INSERT INTO mcp_connection_epochs VALUES(NEW.connection_id,1) ON CONFLICT(connection_id) DO UPDATE SET epoch=epoch+1;
     DELETE FROM mcp_approvals WHERE connection_id IN (OLD.connection_id,NEW.connection_id);
   END;
+  CREATE TABLE IF NOT EXISTS mcp_user_tool_restrictions(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(connection_id,user_id));
+  CREATE TABLE IF NOT EXISTS mcp_user_tool_allowlist(connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,tool_name TEXT NOT NULL,PRIMARY KEY(connection_id,user_id,tool_name));
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_restriction_insert AFTER INSERT ON mcp_user_tool_restrictions BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=NEW.connection_id AND user_id=NEW.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_restriction_delete AFTER DELETE ON mcp_user_tool_restrictions BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=OLD.connection_id AND user_id=OLD.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_restriction_update AFTER UPDATE ON mcp_user_tool_restrictions BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE (connection_id=OLD.connection_id AND user_id=OLD.user_id) OR (connection_id=NEW.connection_id AND user_id=NEW.user_id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_allow_insert AFTER INSERT ON mcp_user_tool_allowlist BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=NEW.connection_id AND user_id=NEW.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_allow_delete AFTER DELETE ON mcp_user_tool_allowlist BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE connection_id=OLD.connection_id AND user_id=OLD.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS mcp_user_policy_allow_update AFTER UPDATE ON mcp_user_tool_allowlist BEGIN
+    INSERT INTO mcp_grant_epochs VALUES(OLD.connection_id,OLD.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    INSERT INTO mcp_grant_epochs VALUES(NEW.connection_id,NEW.user_id,1) ON CONFLICT(connection_id,user_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM mcp_approvals WHERE (connection_id=OLD.connection_id AND user_id=OLD.user_id) OR (connection_id=NEW.connection_id AND user_id=NEW.user_id);
+  END;
   CREATE TABLE IF NOT EXISTS mcp_usage(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS mcp_leases(id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO schema_migrations VALUES(1);
@@ -236,6 +264,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(26);
   INSERT OR IGNORE INTO schema_migrations VALUES(27);
   INSERT OR IGNORE INTO schema_migrations VALUES(28);
+  INSERT OR IGNORE INTO schema_migrations VALUES(29);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

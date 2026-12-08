@@ -279,7 +279,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
-  const mcpToolAllowed=(connectionId,name)=>!!db.prepare('SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM mcp_tool_restrictions WHERE connection_id=?) OR EXISTS(SELECT 1 FROM mcp_tool_allowlist WHERE connection_id=? AND tool_name=?)').get(connectionId,connectionId,name);
+  const mcpToolAllowed=(connectionId,userId,name)=>!!db.prepare(`SELECT 1 WHERE
+    (NOT EXISTS(SELECT 1 FROM mcp_tool_restrictions WHERE connection_id=?) OR EXISTS(SELECT 1 FROM mcp_tool_allowlist WHERE connection_id=? AND tool_name=?))
+    AND (NOT EXISTS(SELECT 1 FROM mcp_user_tool_restrictions WHERE connection_id=? AND user_id=?) OR EXISTS(SELECT 1 FROM mcp_user_tool_allowlist WHERE connection_id=? AND user_id=? AND tool_name=?))`).get(connectionId,connectionId,name,connectionId,userId,connectionId,userId,name);
+  const validToolPolicy=body=>!!body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===3&&typeof body.restricted==='boolean'&&Array.isArray(body.names)&&body.names.length<=100&&body.names.every(name=>typeof name==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(name))&&new Set(body.names).size===body.names.length&&(body.restricted||!body.names.length)&&Number.isSafeInteger(body.expectedEpoch)&&body.expectedEpoch>=0;
   app.get('/api/admin/mcp-connections/:id/tool-policy',{preHandler:admin},async(request,reply)=>{
     db.exec('BEGIN');
     try{
@@ -292,7 +295,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.put('/api/admin/mcp-connections/:id/tool-policy',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||typeof body.restricted!=='boolean'||!Array.isArray(body.names)||body.names.length>100||body.names.some(name=>typeof name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(name))||new Set(body.names).size!==body.names.length||(!body.restricted&&body.names.length)||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Invalid tool policy'});
+    if(!validToolPolicy(body))return reply.code(400).send({error:'Invalid tool policy'});
     db.exec('BEGIN IMMEDIATE');
     try{
       const connection=db.prepare('SELECT c.id,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id WHERE c.id=?').get(request.params.id);
@@ -307,6 +310,36 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       }
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.tool_policy:${connection.id}`,Date.now());
       const epoch=db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get(connection.id).epoch;
+      db.exec('COMMIT');return {restricted:body.restricted,names:requested,epoch};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  const getMcpPolicyGrant=(connectionId,userId)=>db.prepare('SELECT g.connection_id,g.user_id,COALESCE(e.epoch,0) AS epoch FROM mcp_grants g JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id WHERE g.connection_id=? AND g.user_id=? AND u.suspended=0').get(connectionId,userId);
+  app.get('/api/admin/mcp-connections/:id/grants/:userId/tool-policy',{preHandler:admin},async(request,reply)=>{
+    db.exec('BEGIN');
+    try{
+      const grant=getMcpPolicyGrant(request.params.id,request.params.userId);
+      if(!grant){db.exec('ROLLBACK');return reply.code(404).send({error:'Account grant unavailable'});}
+      const restricted=!!db.prepare('SELECT 1 FROM mcp_user_tool_restrictions WHERE connection_id=? AND user_id=?').get(grant.connection_id,grant.user_id);
+      const names=db.prepare('SELECT tool_name FROM mcp_user_tool_allowlist WHERE connection_id=? AND user_id=? ORDER BY tool_name').all(grant.connection_id,grant.user_id).map(row=>row.tool_name);
+      db.exec('COMMIT');return {restricted,names,epoch:grant.epoch};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
+  app.put('/api/admin/mcp-connections/:id/grants/:userId/tool-policy',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;if(!validToolPolicy(body))return reply.code(400).send({error:'Invalid tool policy'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const grant=getMcpPolicyGrant(request.params.id,request.params.userId);
+      if(!grant){db.exec('ROLLBACK');return reply.code(404).send({error:'Account grant unavailable'});}
+      if(grant.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Account grant changed; reload the tool policy before saving'});}
+      const restricted=!!db.prepare('SELECT 1 FROM mcp_user_tool_restrictions WHERE connection_id=? AND user_id=?').get(grant.connection_id,grant.user_id);
+      const names=db.prepare('SELECT tool_name FROM mcp_user_tool_allowlist WHERE connection_id=? AND user_id=? ORDER BY tool_name').all(grant.connection_id,grant.user_id).map(row=>row.tool_name),requested=[...body.names].sort();
+      if(restricted!==body.restricted||JSON.stringify(names)!==JSON.stringify(requested)){
+        db.prepare('DELETE FROM mcp_user_tool_allowlist WHERE connection_id=? AND user_id=?').run(grant.connection_id,grant.user_id);
+        db.prepare('DELETE FROM mcp_user_tool_restrictions WHERE connection_id=? AND user_id=?').run(grant.connection_id,grant.user_id);
+        if(body.restricted){db.prepare('INSERT INTO mcp_user_tool_restrictions VALUES(?,?)').run(grant.connection_id,grant.user_id);const add=db.prepare('INSERT INTO mcp_user_tool_allowlist VALUES(?,?,?)');for(const name of requested)add.run(grant.connection_id,grant.user_id,name);}
+      }
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.user_tool_policy:${grant.connection_id}:${grant.user_id}`,Date.now());
+      const epoch=db.prepare('SELECT epoch FROM mcp_grant_epochs WHERE connection_id=? AND user_id=?').get(grant.connection_id,grant.user_id).epoch;
       db.exec('COMMIT');return {restricted:body.restricted,names:requested,epoch};
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
@@ -388,7 +421,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const tools=await client.listTools(controller.signal);
       const current=getConnection();
       if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext||current.epoch!==connection.epoch||current.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(404).send({error:'Connection unavailable'});
-      const visible=tools.filter(tool=>mcpToolAllowed(connection.id,tool.name)).map(tool=>mcpReview(tool,token,connection));
+      const visible=tools.filter(tool=>mcpToolAllowed(connection.id,user.id,tool.name)).map(tool=>mcpReview(tool,token,connection));
       const final=getConnection();if(!sessionUser(db,token)||!final||final.epoch!==connection.epoch||final.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(404).send({error:'Connection unavailable'});
       return {tools:visible};
     }catch{return reply.code(502).send({error:'MCP connection check failed'});}
@@ -404,7 +437,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     try{
       const connection=db.prepare('SELECT c.id,COALESCE(e.epoch,0) AS epoch,COALESCE(ce.epoch,0) AS connection_epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id LEFT JOIN mcp_connection_epochs ce ON ce.connection_id=c.id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
       if(!connection||sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection unavailable'});}
-      if(!mcpToolAllowed(connection.id,request.body.name)){db.exec('ROLLBACK');return reply.code(404).send({error:'Tool unavailable'});}
+      if(!mcpToolAllowed(connection.id,user.id,request.body.name)){db.exec('ROLLBACK');return reply.code(404).send({error:'Tool unavailable'});}
       db.prepare('DELETE FROM mcp_approvals WHERE expires_at<=?').run(now);
       if(db.prepare('SELECT count(*) AS n FROM mcp_approvals WHERE user_id=?').get(user.id).n>=10||db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n>=10000){db.exec('COMMIT');return reply.code(429).send({error:'Too many pending approvals; try again shortly'});}
       db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run(tokenHash,user.id,sessionHash,connection.id,approvalContext(ticket,token,connection,request.body),now+120000);
@@ -427,7 +460,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     try{
       const current=getConnection();
       if(!current||current.epoch!==connection.epoch||current.connection_epoch!==connection.connection_epoch||sessionUser(db,token)?.id!==user.id){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection unavailable'});}
-      if(!mcpToolAllowed(connection.id,body.name)){db.exec('ROLLBACK');return reply.code(404).send({error:'Tool unavailable'});}
+      if(!mcpToolAllowed(connection.id,user.id,body.name)){db.exec('ROLLBACK');return reply.code(404).send({error:'Tool unavailable'});}
       const ticketHash=createHash('sha256').update(body.approval).digest('hex'),sessionHash=createHash('sha256').update(token).digest('hex');
       const approval=db.prepare('DELETE FROM mcp_approvals WHERE token_hash=? AND user_id=? AND session_hash=? AND connection_id=? AND expires_at>? RETURNING context_hash').get(ticketHash,user.id,sessionHash,connection.id,Date.now());
       if(!approval){db.exec('ROLLBACK');return reply.code(409).send({error:'Approval is missing, expired or already used; review the call again'});}
