@@ -5,6 +5,22 @@ async function login(page,name,testInfo){await page.goto('/');if(testInfo){await
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   await login(page,'browseradmin',testInfo);
   {
+  await expect(page.getByLabel('Daily usage')).toBeVisible();
+  let calls=0,release,started,finished;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),oldDone=new Promise(resolve=>{finished=resolve;});
+  const handler=async route=>{const current=++calls;if(current===1){started();await gate;}try{await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:current===1?1:7,limit:100,resetsAt:new Date(Date.now()+60000).toISOString()})});}finally{if(current===1)finished();}};
+  await page.route('**/api/usage',handler);
+  try{
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await entered;
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(page.getByLabel('Daily usage')).toContainText('7 / 100 requests today');
+    const oldResponse=page.waitForResponse(async response=>response.url().endsWith('/api/usage')&&response.ok()&&(await response.json()).used===1);
+    release();await oldDone;await oldResponse;
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await expect(page.getByLabel('Daily usage')).toContainText('7 / 100 requests today');
+  }finally{release();await page.unroute('**/api/usage',handler);}
+
+  }
+  {
   const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
   await expect(selector).toHaveValue('test-model');
   await page.getByLabel('Message',{exact:true}).fill('Draft kept during refresh');
@@ -555,21 +571,4 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Confirm password').fill('invited-password-long');
   await page.getByRole('button',{name:'Create account'}).click();
   await expect(page.getByText('Account created. You can now sign in.')).toBeVisible();
-});
-
-
-test('newer quota snapshots are not overwritten by slower responses',async({page})=>{
-  await login(page,'browseradmin');await expect(page.getByLabel('Daily usage')).toBeVisible();
-  let calls=0,release,started,finished;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),oldDone=new Promise(resolve=>{finished=resolve;});
-  const handler=async route=>{const current=++calls;if(current===1){started();await gate;}try{await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:current===1?1:7,limit:100,resetsAt:new Date(Date.now()+60000).toISOString()})});}finally{if(current===1)finished();}};
-  await page.route('**/api/usage',handler);
-  try{
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await entered;
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    await expect(page.getByLabel('Daily usage')).toContainText('7 / 100 requests today');
-    const oldResponse=page.waitForResponse(async response=>response.url().endsWith('/api/usage')&&response.ok()&&(await response.json()).used===1);
-    release();await oldDone;await oldResponse;
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-    await expect(page.getByLabel('Daily usage')).toContainText('7 / 100 requests today');
-  }finally{release();await page.unroute('**/api/usage',handler);}
 });
