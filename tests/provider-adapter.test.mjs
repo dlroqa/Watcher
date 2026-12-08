@@ -73,5 +73,5 @@ test('model discovery accepts large bounded lists and rejects overflow',()=>{
 test('discovery accepts provider-specific IDs and rejects control characters',()=>{
   const names=['org/model:2026','model with spaces','模型-v1.2'];
   assert.deepEqual(parseModelList(JSON.stringify({data:names.map(id=>({id}))})),names);
-  for(const id of ['model\nname','model\u0000name','model\u0085name'])assert.throws(()=>parseModelList(JSON.stringify({data:[{id}]})),error=>error.code==='invalid_response');
+  for(const id of ['model\nname','model\u0000name','model\u0085name','model\u202ename','model\u2066name','model\u061cname'])assert.throws(()=>parseModelList(JSON.stringify({data:[{id}]})),error=>error.code==='invalid_response');
 });

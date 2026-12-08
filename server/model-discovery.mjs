@@ -1,7 +1,7 @@
 import {ProviderError} from './provider-errors.mjs';
 
-// Preserve provider-specific syntax while excluding empty or control-bearing IDs.
-export function validModelId(value){return typeof value==='string'&&value.length<=200&&!!value.trim()&&!/[\x00-\x1f\x7f-\x9f]/.test(value);}
+// Preserve provider-specific syntax while excluding controls that can hide or reorder displayed IDs.
+export function validModelId(value){return typeof value==='string'&&value.length<=200&&!!value.trim()&&!/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/.test(value);}
 
 // Model lists are untrusted metadata. They never register or enable a model.
 export function parseModelList(text){
