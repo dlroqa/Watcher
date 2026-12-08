@@ -7,7 +7,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   {
   const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
   await expect(selector).toHaveValue('test-model');
-  await page.getByLabel('Message').fill('Draft kept during refresh');
+  await page.getByLabel('Message',{exact:true}).fill('Draft kept during refresh');
   const first=[{id:'test-model',model_id:'test-model',provider:'Test provider'},{id:'new-model',model_id:'new-model',provider:'New provider'}];
   const handler=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first})});
   await page.route('**/api/models',handler);await refresh.click();
@@ -16,13 +16,13 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const removed=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first.slice(1)})});
   await page.route('**/api/models',removed);await refresh.click();
   await expect(selector).toHaveValue('');await expect(page.getByRole('status')).toContainText('selected model is no longer available');
-  await expect(page.getByLabel('Message')).toHaveValue('Draft kept during refresh');await expect(page.getByRole('button',{name:'Send'})).toBeDisabled();
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Draft kept during refresh');await expect(page.getByRole('button',{name:'Send'})).toBeDisabled();
   await selector.selectOption('new-model');await expect(page.getByRole('button',{name:'Send'})).toBeEnabled();
   await page.unroute('**/api/models',removed);
   await page.route('**/api/models',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})}));
   await refresh.click();await expect(page.getByRole('alert')).toContainText('Could not refresh models');
-  await expect(selector).toHaveValue('new-model');await expect(page.getByLabel('Message')).toHaveValue('Draft kept during refresh');
-  await page.unroute('**/api/models');await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');await page.getByLabel('Message').clear();
+  await expect(selector).toHaveValue('new-model');await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Draft kept during refresh');
+  await page.unroute('**/api/models');await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');await page.getByLabel('Message',{exact:true}).clear();
   }
   {
   await page.getByRole('button',{name:'Encrypted memories'}).click();
@@ -156,11 +156,11 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('A private saved fact')).toBeVisible();
   await page.getByLabel('Search saved memories').fill('fact');
   await page.getByRole('button',{name:'Add to draft'}).click();
-  await expect(page.getByLabel('Message')).toHaveValue('Saved memory:\nA private saved fact');
-  await page.getByLabel('Message').clear();
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Saved memory:\nA private saved fact');
+  await page.getByLabel('Message',{exact:true}).clear();
   await expect(page.getByText('Memory added to your draft. Review it before sending.')).toBeVisible();
   }
-  await page.getByLabel('Message').fill('A browser test question');
+  await page.getByLabel('Message',{exact:true}).fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await expect(page.getByRole('button',{name:'Save message 1 to encrypted memories'})).toBeEnabled();
@@ -197,38 +197,38 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const download=await downloadPromise;expect(download.suggestedFilename()).toBe('watcher-conversations.json');
   const stream=await download.createReadStream();let content='';for await(const chunk of stream)content+=chunk;
   expect(JSON.parse(content).conversations[0].messages[1].content).toBe('Hello from Watcher');
-  await page.getByLabel('Message').fill('Existing draft');
+  await page.getByLabel('Message',{exact:true}).fill('Existing draft');
   await page.getByRole('button',{name:'Recall from conversations'}).click();
   await page.getByLabel('Recall keywords').fill('browser question');
   await page.getByRole('button',{name:'Add excerpt to draft'}).click();
-  await expect(page.getByLabel('Message')).toHaveValue(/Existing draft[\s\S]*A browser test question/);
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/Existing draft[\s\S]*A browser test question/);
   await expect(page.getByText('Conversation excerpt added to your draft. Review it before sending.')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
   const limited=route=>route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"choices":[{"delta":{"content":"Partial from limit"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'});
-  await page.route('**/api/chat/completions',limited);await page.getByLabel('Message').fill('Limited example');await page.getByRole('button',{name:'Send'}).click();
+  await page.route('**/api/chat/completions',limited);await page.getByLabel('Message',{exact:true}).fill('Limited example');await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();await expect(page.getByRole('alert')).toContainText('output limit');
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',limited);await page.reload();await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
-  await page.getByLabel('Message').fill('Refusal example');await page.getByRole('button',{name:'Send'}).click();
+  await page.getByLabel('Message',{exact:true}).fill('Refusal example');await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('I cannot help with that.')).toBeVisible();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await expect(page.getByText('Response incomplete')).toHaveCount(0);await page.reload();await expect(page.getByText('I cannot help with that.')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
-  await page.getByLabel('Message').fill('Interrupted example');
+  await page.getByLabel('Message',{exact:true}).fill('Interrupted example');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Partial response')).toBeVisible();
   await expect(page.getByText('Response incomplete')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await page.reload();
   await expect(page.getByText('Response incomplete')).toBeVisible();
-  await page.getByLabel('Message').fill('Follow up');
+  await page.getByLabel('Message',{exact:true}).fill('Follow up');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Interruption noted')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
-  await page.getByLabel('Message').fill('Private unfinished draft');
+  await page.getByLabel('Message',{exact:true}).fill('Private unfinished draft');
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
   await login(page,'browseruser');
-  await expect(page.getByLabel('Message')).toHaveValue('');
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue('');
   await page.getByRole('button',{name:'Recall from conversations'}).click();
   await page.getByLabel('Recall keywords').fill('browser question');
   await expect(page.getByText('No matching conversations.')).toBeVisible();
@@ -267,7 +267,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
 });
 test('a reload recovers a checkpoint from an active response',async({page})=>{
   await login(page,'browseruser');
-  await page.getByLabel('Message').fill('Reload during stream');
+  await page.getByLabel('Message',{exact:true}).fill('Reload during stream');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Saved while streaming')).toBeVisible();
   await expect.poll(()=>page.evaluate(async()=>{
@@ -431,17 +431,17 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Tool error'})).toBeVisible();
   await expect(page.getByRole('status')).toContainText('The remote tool reported an error');
   await page.getByRole('button',{name:'Add result to chat draft'}).click();
-  await expect(page.getByLabel('Message')).toHaveValue(/MCP tool error from.*untrusted external content/s);
-  await page.getByLabel('Message').clear();await page.getByRole('button',{name:'MCP connections'}).click();
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/MCP tool error from.*untrusted external content/s);
+  await page.getByLabel('Message',{exact:true}).clear();await page.getByRole('button',{name:'MCP connections'}).click();
   await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await page.getByLabel('Tool arguments').fill('{"input":"synthetic"}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByText('fixture result')).toBeVisible();
   await page.getByRole('button',{name:'Add result to chat draft'}).click();
-  await expect(page.getByLabel('Message')).toHaveValue(/fixture result/);
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/fixture result/);
   await expect(page.getByText('Tool result added to your draft. Review it before sending.')).toBeVisible();
-  await page.getByLabel('Message').clear();
+  await page.getByLabel('Message',{exact:true}).clear();
   await page.getByRole('button',{name:'Administration'}).click();
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
