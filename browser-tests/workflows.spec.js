@@ -256,11 +256,13 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Operational snapshot'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Account usage'})).toBeVisible();
   await page.getByText('Manage connector access',{exact:true}).click();
-  const connectorGrant=page.getByLabel('Connector browser-fixture access for browseruser');await expect(connectorGrant).toBeEnabled();await connectorGrant.check();
-  const operationGrant=page.getByLabel('Connector browser-fixture operation lookup access for browseruser');await expect(operationGrant).toBeEnabled();await operationGrant.check();await expect(operationGrant).toBeChecked();
-  await connectorGrant.uncheck();await expect(operationGrant).toHaveCount(0);
-  await connectorGrant.check();await expect(operationGrant).not.toBeChecked();
-  await connectorGrant.uncheck();await page.getByText('Manage connector access',{exact:true}).click();
+  const connectorGrant=page.getByLabel('Connector browser-fixture access for browseruser');await expect(connectorGrant).toBeEnabled();
+  if(await connectorGrant.isChecked()){await connectorGrant.click();await expect(connectorGrant).not.toBeChecked();await expect(connectorGrant).toBeEnabled();}
+  await connectorGrant.click();await expect(connectorGrant).toBeChecked();
+  const operationGrant=page.getByLabel('Connector browser-fixture operation lookup access for browseruser');await expect(operationGrant).toBeEnabled();await operationGrant.click();await expect(operationGrant).toBeChecked();
+  await expect(connectorGrant).toBeEnabled();await connectorGrant.click();await expect(operationGrant).toHaveCount(0);await expect(connectorGrant).toBeEnabled();
+  await connectorGrant.click();await expect(operationGrant).not.toBeChecked();await expect(connectorGrant).toBeEnabled();
+  await connectorGrant.click();await expect(connectorGrant).not.toBeChecked();await page.getByText('Manage connector access',{exact:true}).click();
 
   await expect(page.getByRole('row',{name:/browseradmin/})).toContainText(/\d+ \/ \d+/);
   await page.getByRole('button',{name:'Refresh account usage'}).click();await expect(page.getByText(/Usage for .* UTC/)).toBeVisible();
