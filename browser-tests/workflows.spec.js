@@ -218,6 +218,14 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Partial response')).toBeVisible();
   await expect(page.getByText('Response incomplete')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  await page.getByRole('button',{name:'Save message 2 to encrypted memories'}).click();
+  await expect(page.getByRole('status')).toContainText('This response was incomplete.');
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('a different long passphrase');await page.getByRole('button',{name:'Unlock vault'}).click();
+  await expect(page.getByLabel('New memory')).toHaveValue('Partial response');
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Back to chat'}).click();
+  await expect(page.getByLabel('New memory')).toHaveValue('Partial response');
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Back to chat'}).click();
+  await expect(page.getByText('Partial response')).toBeVisible();
   await page.reload();
   await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByLabel('Message',{exact:true}).fill('Follow up');
