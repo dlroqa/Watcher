@@ -342,8 +342,15 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
   const connectionCard=page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})});
+  await page.getByLabel(`New MCP token for ${connectionName}`).fill('second-fixture-token');
+  await connectionCard.getByRole('button',{name:'Replace token'}).click();
+  await expect(page.getByText('Discovered tools: fixture_tool')).toHaveCount(0);
+  await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
+  await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
   await connectionCard.getByText('Tool policy',{exact:true}).click();const toolPolicy=page.getByLabel(`Tool access for ${connectionName}`);await expect(toolPolicy).toBeEnabled();
-  await toolPolicy.selectOption('selected');await page.getByLabel(`Allowed tool names for ${connectionName}`).fill('fixture_tool');
+  await toolPolicy.selectOption('selected');await page.getByLabel(`Allowed tool names for ${connectionName}`).fill('manual_tool');
+  await page.getByLabel(`Allow discovered tool fixture_tool for ${connectionName}`).check();
+  await expect(page.getByLabel(`Allowed tool names for ${connectionName}`)).toHaveValue('manual_tool\nfixture_tool');
   await connectionCard.getByRole('button',{name:'Save tool policy'}).click();await expect(connectionCard.getByText('Tool policy saved.')).toBeVisible();
 
   await page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})}).getByText('Account access',{exact:true}).click();
@@ -353,7 +360,8 @@ test('administrator creates an account through the interface',async({page},testI
   const ownAccess=page.getByLabel(`MCP access for browseradmin to ${connectionName}`);
   await ownAccess.click();await expect(ownAccess).toBeChecked();
   await connectionCard.getByText('Tool access for browseradmin',{exact:true}).click();const accountPolicy=page.getByLabel(`Account tool policy for browseradmin on ${connectionName}`);await expect(accountPolicy).toBeEnabled();
-  await accountPolicy.selectOption('selected');await page.getByLabel(`Allowed tools for browseradmin on ${connectionName}`).fill('fixture_tool');
+  await accountPolicy.selectOption('selected');await page.getByLabel(`Allow discovered tool fixture_tool for browseradmin on ${connectionName}`).check();
+  await expect(page.getByLabel(`Allowed tools for browseradmin on ${connectionName}`)).toHaveValue('fixture_tool');
   await connectionCard.getByRole('button',{name:'Save account tool policy'}).click();await expect(connectionCard.getByText('Account tool policy saved.')).toBeVisible();
 
   await page.getByRole('button',{name:'Back to chat'}).click();
