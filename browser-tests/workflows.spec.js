@@ -476,7 +476,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Password',{exact:true}).fill('another-test-password');
   await page.getByRole('button',{name:'Create account'}).click();
   await expect(page.getByText('Account created.')).toBeVisible();
-  await expect(page.getByText(username,{exact:true})).toBeVisible();
+  await expect(page.locator('.account-settings').getByText(username,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Generate invitation'}).click();
   await page.getByRole('button',{name:'Revoke'}).click();
   await expect(page.getByText('No pending invitations.')).toBeVisible();
