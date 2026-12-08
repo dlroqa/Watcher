@@ -431,7 +431,12 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Back to chat'}).click();
   await page.getByRole('button',{name:'MCP connections'}).click();
   await expect(page.getByLabel('Daily MCP usage')).toContainText(/\d+ \/ 100 MCP tool-call attempts today/);
+  const focusedUsage=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:0,limit:100,mcpUsed:37,mcpLimit:100,resetsAt:new Date(Date.now()+60000).toISOString()})});
+  await page.route('**/api/usage',focusedUsage);await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.getByLabel('Daily MCP usage')).toContainText('37 / 100 MCP tool-call attempts today');
+  await page.unroute('**/api/usage',focusedUsage);
   await page.getByRole('button',{name:'Refresh MCP usage'}).click();
+  await expect(page.getByLabel('Daily MCP usage')).not.toContainText('37 / 100 MCP tool-call attempts today');
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
