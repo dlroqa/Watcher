@@ -105,3 +105,13 @@ test('ambiguous choices and unexpected roles cannot silently complete',async()=>
   }
   assert.equal(await readChatStream(stream(['data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n']),()=>{}),'ok');
 });
+
+
+test('a completed choice cannot resume, while subsequent usage is accepted',async()=>{
+  const text='data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"stop"}]}\n\n';
+  const usage='data: {"choices":[],"usage":{"total_tokens":1}}\n\n';
+  const done='data: [DONE]\n\n',seen=[];
+  assert.equal(await readChatStream(stream([text,usage,done]),()=>{}),'partial');
+  await assert.rejects(readChatStream(stream([text,usage,'data: {"choices":[{"delta":{"content":"private-fixture"}}]}\n\n',done]),value=>seen.push(value)),error=>/after completion/.test(error.message)&&!error.message.includes('private-fixture'));
+  assert.deepEqual(seen,['partial']);
+});

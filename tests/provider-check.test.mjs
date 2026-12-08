@@ -35,6 +35,7 @@ test('synthetic checks reject events that chat cannot complete',async()=>{
     JSON.stringify({choices:[{delta:{function_call:{name:'private fixture'}}}]})];
   for(const event of rejected)await assert.rejects(checkSyntheticStream(Readable.from([text,`data: ${event}\n\n`,done])),error=>!error.message.includes('private fixture'));
   await checkSyntheticStream(Readable.from([text,'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n','data: {"choices":[],"usage":{"total_tokens":3}}\n\n',done]));
+  await assert.rejects(checkSyntheticStream(Readable.from([text,'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',text,done])),/after completion/);
 });
 
 test('older synthetic evidence is not treated as verified under stricter checks',async()=>{
@@ -44,7 +45,7 @@ test('older synthetic evidence is not treated as verified under stricter checks'
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v5','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
+    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v6','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
     db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
     const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
     assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);

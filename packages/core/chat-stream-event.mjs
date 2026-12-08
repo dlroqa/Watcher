@@ -7,7 +7,7 @@ export function parseChatEvent(data){
   if(parsed.error)throw new Error('Provider reported a stream error');
   /** @param {unknown} value */
   const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
-  if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,refusal:undefined,issue:null};}
+  if(parsed.choices===undefined){if(!object(parsed.usage))throw new Error('Provider sent an invalid stream event.');return {content:undefined,refusal:undefined,issue:null,hasChoice:false,finished:false};}
   if(!Array.isArray(parsed.choices))throw new Error('Provider sent an invalid stream event.');
   if(parsed.choices.length>1)throw new Error('Provider returned multiple choices; the response is incomplete.');
   const choice=parsed.choices[0];
@@ -28,5 +28,18 @@ export function parseChatEvent(data){
   else if(choice?.finish_reason==='length')issue='Provider stopped at its output limit; the response is incomplete.';
   else if(choice?.finish_reason==='content_filter')issue='Provider filtered the response; it may be incomplete.';
   else if(choice?.finish_reason!=null&&choice.finish_reason!=='stop')issue='Provider stopped for an unrecognized reason; the response may be incomplete.';
-  return {content,refusal,issue};
+  return {content,refusal,issue,hasChoice:!!choice,finished:choice?.finish_reason==='stop'};
+}
+
+
+// Usage-only events may follow a completed choice, but a choice must not resume.
+export function createChatEventParser(){
+  let finished=false;
+  /** @param {string} data */
+  return function parse(data){
+    const event=parseChatEvent(data);
+    if(finished&&event.hasChoice)throw new Error('Provider sent content after completion; the response is incomplete.');
+    if(event.finished)finished=true;
+    return event;
+  };
 }

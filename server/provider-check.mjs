@@ -1,9 +1,9 @@
-import {parseChatEvent} from '../packages/core/chat-stream-event.mjs';
+import {createChatEventParser} from '../packages/core/chat-stream-event.mjs';
 
 // A bounded synthetic stream check. Never return or log provider output.
 export async function checkSyntheticStream(stream,signal){
   let bytes=0,pending='',dataLines=[],sawText=false,done=false;
-  const decoder=new TextDecoder('utf-8',{fatal:true});
+  const decoder=new TextDecoder('utf-8',{fatal:true}),parseChatEvent=createChatEventParser();
   function parse(final=false){
     while(true){
       const index=pending.search(/[\r\n]/);if(index<0||(!final&&pending[index]==='\r'&&index===pending.length-1))break;

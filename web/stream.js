@@ -1,10 +1,10 @@
-import {parseChatEvent} from '../packages/core/chat-stream-event.mjs';
+import {createChatEventParser} from '../packages/core/chat-stream-event.mjs';
 
 /** @param {ReadableStream<Uint8Array>} stream
  * @param {(text:string)=>void|Promise<void>} onText
  */
 export async function readChatStream(stream,onText){
-  const reader=stream.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+  const reader=stream.getReader(),decoder=new TextDecoder('utf-8',{fatal:true}),parseChatEvent=createChatEventParser();
   let pending='',answer='',complete=false,dataLines=[];
   try {
     while(!complete){
