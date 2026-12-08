@@ -255,6 +255,7 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Operational snapshot'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Account usage'})).toBeVisible();
+  await expect(page.getByText('Declared implementation revision: fixture-v1')).toBeVisible();
   await page.getByText('Declared operations',{exact:true}).click();
   await page.getByText('Review schemas for lookup',{exact:true}).click();
   await expect(page.getByLabel('Input schema for browser-fixture lookup')).toContainText('object');

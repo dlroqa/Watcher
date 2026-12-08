@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 
 // Stable across object key order; array order is part of the declaration.
 function canonical(value){if(Array.isArray(value))return `[${value.map(canonical).join(',')}]`;if(value&&typeof value==='object')return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;return JSON.stringify(value);}
-export function connectorOperationFingerprint(connector,operation){return createHash('sha256').update(canonical([connector.id,connector.version,connector.environment,operation])).digest('hex');}
+export function connectorOperationFingerprint(connector,operation){return createHash('sha256').update(canonical([connector.id,connector.version,connector.environment,connector.implementationRevision,operation])).digest('hex');}
 
 // No adapter is registered for MCP until its security and execution gates are complete.
 export function createConnectorCatalog(){

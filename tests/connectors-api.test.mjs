@@ -60,7 +60,7 @@ test('trusted connector grants are administrator managed and enforced at executi
 test('operation grants are admin-managed, scoped and invalidate in-flight results',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-operation-binding-')),path=join(dir,'watcher.sqlite'),db=openDatabase(path),registry=new ConnectorRegistry();let started,release;
   const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
-  registry.register({id:'fixture',version:2,environment:'server',operations:[{id:'lookup',description:'Find fixture',effect:'read-only',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async(_input,context)=>{assert.equal(context.operationId,'lookup');started();await gate;return {value:'fixture'};}});
+  registry.register({id:'fixture',version:2,environment:'server',implementationRevision:'fixture-v1',operations:[{id:'lookup',description:'Find fixture',effect:'read-only',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async(_input,context)=>{assert.equal(context.operationId,'lookup');started();await gate;return {value:'fixture'};}});
   const app=buildApp(db,{connectorRegistry:registry});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
@@ -73,8 +73,11 @@ test('operation grants are admin-managed, scoped and invalidate in-flight result
     await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
     assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json().grants[0].id,user.id);
+    const revisionRegistry=new ConnectorRegistry();
+    revisionRegistry.register({id:'fixture',version:2,environment:'server',implementationRevision:'fixture-v2',operations:[{id:'lookup',description:'Find fixture',effect:'read-only',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async()=>({})});
+    await assert.rejects(executeAuthorizedConnectorOperation(db,revisionRegistry,token,'fixture','lookup',{}),/denied/);
     const changedRegistry=new ConnectorRegistry();
-    changedRegistry.register({id:'fixture',version:2,environment:'server',operations:[{id:'lookup',description:'Changed operation',effect:'writes',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async()=>({})});
+    changedRegistry.register({id:'fixture',version:2,environment:'server',implementationRevision:'fixture-v1',operations:[{id:'lookup',description:'Changed operation',effect:'writes',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async()=>({})});
     await assert.rejects(executeAuthorizedConnectorOperation(db,changedRegistry,token,'fixture','lookup',{}),/denied/);
     const changedApp=buildApp(openDatabase(path),{connectorRegistry:changedRegistry});
     try{

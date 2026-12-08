@@ -4,8 +4,9 @@ import addFormats from 'ajv-formats';
 // Manifests are trusted-host declarations, never permission grants or sandbox claims.
 function connectorManifest(value){
   const validId=id=>typeof id==='string'&&id.length<=64&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['id','version','environment','operations'].includes(key))||!validId(value.id)||![1,2].includes(value.version)||!['browser','server'].includes(value.environment))throw new Error('Invalid connector manifest');
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!(value.version===2?['id','version','environment','operations','implementationRevision']:['id','version','environment','operations']).includes(key))||!validId(value.id)||![1,2].includes(value.version)||!['browser','server'].includes(value.environment))throw new Error('Invalid connector manifest');
   const manifest={id:value.id,version:value.version,environment:value.environment};
+  if(value.version===2){if(typeof value.implementationRevision!=='string'||value.implementationRevision.length>128||!/^[a-zA-Z0-9][a-zA-Z0-9._:+-]*$/.test(value.implementationRevision))throw new Error('Invalid connector manifest revision');manifest.implementationRevision=value.implementationRevision;}
   if(value.operations!==undefined){
     if(!Array.isArray(value.operations)||value.operations.length>32)throw new Error('Invalid connector operations');
     if(value.version===2&&!value.operations.length)throw new Error('Invalid connector operations');

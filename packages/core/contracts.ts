@@ -2,7 +2,7 @@ export type Runtime = 'browser' | 'server';
 // Operation declarations are unverified metadata and do not authorize execution.
 export interface ConnectorOperation { readonly id: string; readonly description: string; readonly effect: 'read-only' | 'writes' | 'unknown'; }
 export interface ConnectorOperationV2 extends ConnectorOperation { readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>>; }
-export type ConnectorManifest = { readonly id: string; readonly version: 1; readonly environment: Runtime; readonly operations?: readonly ConnectorOperation[] } | { readonly id: string; readonly version: 2; readonly environment: Runtime; readonly operations: readonly ConnectorOperationV2[] };
+export type ConnectorManifest = { readonly id: string; readonly version: 1; readonly environment: Runtime; readonly operations?: readonly ConnectorOperation[] } | { readonly id: string; readonly version: 2; readonly environment: Runtime; readonly implementationRevision: string; readonly operations: readonly ConnectorOperationV2[] };
 // Version 2 operation grants must be derived by the trusted host.
 export interface OperationExecutionContext extends ExecutionContext { operationGrants: readonly string[]; }
 // Authorization data must be supplied by a trusted host, never directly by a requester.

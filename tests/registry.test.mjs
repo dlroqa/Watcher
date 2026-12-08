@@ -8,7 +8,7 @@ test('versioned connector manifests validate operations and return detached snap
  const listed=r.list();assert.deepEqual(listed[0].operations,[{id:'search-memory',description:'Find notes',effect:'read-only'}]);
  listed[0].operations[0].effect='writes';listed[0].operations.push({id:'extra'});assert.deepEqual(r.list()[0].operations,[{id:'search-memory',description:'Find notes',effect:'read-only'}]);
  for(const invalid of [
-  {...manifest,version:2},{...manifest,id:'a'.repeat(65)},{...manifest,extra:'unsupported'},
+  {...manifest,version:2},{...manifest,version:2,implementationRevision:'bad revision'},{...manifest,version:1,implementationRevision:'fixture-v1'},{...manifest,id:'a'.repeat(65)},{...manifest,extra:'unsupported'},
   {...manifest,operations:'invalid'},{...manifest,operations:Array(33).fill(operation)},
   {...manifest,operations:[{id:'bad',description:'Line\nbreak',effect:'read-only'}]},
   {...manifest,operations:[{id:'bad',description:' ',effect:'read-only'}]},
@@ -88,7 +88,7 @@ test('version 2 operations enforce trusted grants and detached input and output 
  const r=new ConnectorRegistry();let calls=0,seenContext;
  const operation={id:'search',description:'Find an item',effect:'read-only',inputSchema:{type:'object',properties:{query:{type:'string',maxLength:8}},required:['query'],additionalProperties:false},outputSchema:{type:'object',properties:{count:{type:'integer',minimum:0}},required:['count'],additionalProperties:false}};
  const context={actorId:'a',environment:'browser',grants:['test'],operationGrants:['search']};
- r.register({...manifest,version:2,operations:[operation]},{execute:async(input,ctx)=>{calls++;seenContext=ctx;return {count:input.query==='bad'? -1:1};}});
+ r.register({...manifest,version:2,implementationRevision:'fixture-v1',operations:[operation]},{execute:async(input,ctx)=>{calls++;seenContext=ctx;return {count:input.query==='bad'? -1:1};}});
  operation.inputSchema.properties.query.maxLength=100;
  const listed=r.list();listed[0].operations[0].inputSchema.properties.query.maxLength=100;
  assert.equal(r.list()[0].operations[0].inputSchema.properties.query.maxLength,8);
@@ -109,14 +109,14 @@ test('version 2 rejects unsafe, malformed and oversized schemas at registration'
   {...valid,inputSchema:undefined},{...valid,outputSchema:{type:'invalid'}},
   {...valid,inputSchema:{$async:true,type:'object'}},{...valid,inputSchema:{$ref:'https://example.com/schema'}},
   {...valid,inputSchema:{type:'object',description:'x'.repeat(16384)}}
- ])assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[operation]}),/Invalid connector operation schema/);
- assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[]}),/Invalid connector operations/);
+ ])assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,implementationRevision:'fixture-v1',operations:[operation]}),/Invalid connector operation schema/);
+ assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,implementationRevision:'fixture-v1',operations:[]}),/Invalid connector operations/);
 });
 
 
 test('declared connector schema formats are enforced',async()=>{
  const registry=new ConnectorRegistry();let calls=0;
- registry.register({...manifest,version:2,operations:[{id:'run',description:'Run',effect:'unknown',inputSchema:{type:'string',format:'email'},outputSchema:{type:'boolean'}}]},{execute:async()=>{calls++;return true;}});
+ registry.register({...manifest,version:2,implementationRevision:'fixture-v1',operations:[{id:'run',description:'Run',effect:'unknown',inputSchema:{type:'string',format:'email'},outputSchema:{type:'boolean'}}]},{execute:async()=>{calls++;return true;}});
  const context={actorId:'a',environment:'browser',grants:['test'],operationGrants:['run']};
  await assert.rejects(registry.executeOperation('test','run','not an email',context),/input/);assert.equal(calls,0);
  assert.equal(await registry.executeOperation('test','run','fixture@example.com',context),true);
