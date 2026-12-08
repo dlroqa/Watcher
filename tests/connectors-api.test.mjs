@@ -4,7 +4,7 @@ import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {ConnectorRegistry} from '../packages/core/registry.mjs';
-import {executeAuthorizedConnector} from '../server/connectors.mjs';
+import {executeAuthorizedConnector,executeAuthorizedConnectorOperation} from '../server/connectors.mjs';
 
 test('connector catalog is admin-only and MCP execution is unavailable',async()=>{
   const db=openDatabase(':memory:'),app=buildApp(db);
@@ -51,4 +51,31 @@ test('trusted connector grants are administrator managed and enforced at executi
     await app.inject({method:'PUT',url,headers:adminHeaders,payload:{granted:false}});
     await assert.rejects(executeAuthorizedConnector(db,registry,userToken,'fixture',{},new AbortController().signal),/denied/);
   } finally {await app.close();}
+});
+
+
+test('operation grants are admin-managed, scoped and invalidate in-flight results',async()=>{
+  const db=openDatabase(':memory:'),registry=new ConnectorRegistry();let started,release;
+  const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  registry.register({id:'fixture',version:2,environment:'server',operations:[{id:'lookup',description:'Find fixture',effect:'read-only',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async(_input,context)=>{assert.equal(context.operationId,'lookup');started();await gate;return {value:'fixture'};}});
+  const app=buildApp(db,{connectorRegistry:registry});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
+    const adminHeaders={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},token=issueSession(db,user.id),otherToken=issueSession(db,other.id),userHeaders={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
+    const grant=`/api/admin/connectors/fixture/grants/${user.id}`,operation=`/api/admin/connectors/fixture/operations/lookup/grants/${user.id}`;
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:userHeaders,payload:{granted:true}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,404);
+    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
+    await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json().grants[0].id,user.id);
+    await assert.rejects(executeAuthorizedConnectorOperation(db,registry,otherToken,'fixture','lookup',{}),/denied/);
+    const pending=executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{});await entered;
+    await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}});release();
+    await assert.rejects(pending,/denied|cancelled/);
+    assert.deepEqual(await executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),{value:'fixture'});
+    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
+    await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
+    assert.equal((await app.inject({method:'POST',url:'/api/connectors/fixture/execute',headers:adminHeaders,payload:{}})).statusCode,404);
+  }finally{release();await app.close();}
 });
