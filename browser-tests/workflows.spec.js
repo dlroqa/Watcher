@@ -456,6 +456,14 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
+  await expect(page.getByText('fixture ⟦U+202E⟧description')).toBeVisible();
+  await expect(page.locator('.mcp-result').first()).toContainText('schema ⟦U+2066⟧description');
+  const rawArgument='before\u202eafter';await page.getByLabel('Tool arguments').fill(JSON.stringify({bidi:rawArgument}));
+  const confirmation=page.waitForEvent('dialog'),sentCall=page.waitForRequest(request=>request.url().endsWith('/call')&&request.method()==='POST');
+  await page.getByRole('button',{name:'Review and run'}).click();const dialog=await confirmation;
+  expect(dialog.message()).toContain('before⟦U+202E⟧after');await dialog.accept();
+  expect((await sentCall).postDataJSON().arguments.bidi).toBe(rawArgument);
+  await expect(page.locator('.mcp-result').last()).toContainText('fixture ⟦U+202E⟧result');
   const failedRediscovery=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture discovery failed'})});
   await page.route('**/api/mcp-connections/*/tools',failedRediscovery);await page.getByRole('button',{name:'Discover tools'}).click();
   await expect(page.getByRole('alert')).toContainText('Fixture discovery failed');await expect(page.getByText('Input schema',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Select fixture_tool'})).toHaveCount(0);
