@@ -63,3 +63,17 @@ test('semantic threshold is validated before embedding and applied to search',as
   assert.deepEqual((await index.search('query',{minSemanticScore:0.8})).map(item=>item.id),['strong']);assert.equal(queries,1);
   assert.deepEqual((await index.search('weak query',{minSemanticScore:0.8,minKeywordCoverage:1})).map(item=>item.id),['strong']);assert.equal(queries,2);index.dispose();
 });
+
+
+test('invalid limits and empty indexes never send query text to the adapter',async()=>{
+  let calls=0;
+  const local={...adapter,embed:async()=>{calls++;return [1,0];}};
+  const populated=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'a',text:'private memory'}]});
+  assert.equal(calls,1);
+  for(const limit of [0,101,1.5,NaN,'10'])await assert.rejects(populated.search('private query',{limit}),/retrieval limit/);
+  assert.equal(calls,1);
+  const empty=await buildSemanticIndex({scope:'a',adapter:local,documents:[]});
+  assert.deepEqual(await empty.search('private query'),[]);assert.equal(calls,1);
+  await assert.rejects(empty.search('private query',{limit:0}),/retrieval limit/);
+  empty.dispose();populated.dispose();
+});
