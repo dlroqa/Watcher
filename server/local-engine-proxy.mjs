@@ -5,6 +5,7 @@ import {lstatSync,realpathSync,chmodSync,readFileSync} from 'node:fs';
 import {dirname,isAbsolute,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Transform} from 'node:stream';
+import {validHeaderCredential} from './header-credential.mjs';
 
 // Operator-run bridge: the socket is the access boundary, and the destination
 // and permitted routes are fixed at startup. Never bind this server to TCP.
@@ -17,9 +18,11 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
   if(typeof socketPath!=='string'||!isAbsolute(socketPath)||socketPath.includes('\0')||!Number.isInteger(port)||port<1||port>65535||!Number.isInteger(timeoutMs)||timeoutMs<1)throw new Error('Invalid local proxy configuration');
   const directory=dirname(socketPath),parent=lstatSync(directory),uid=process.getuid?.();
   if(uid===undefined||!parent.isDirectory()||parent.uid!==uid||(parent.mode&0o077)!==0||realpathSync(directory)!==directory)throw new Error('Local proxy directory is not protected');
+  const testAddress=dependencies.testAddress;
   if(privateTarget){
     const {address,serverName,ca,token}=privateTarget;
-    if(!isPrivateIPv4(address)||typeof serverName!=='string'||serverName.length>253||!serverName||isIP(serverName)||!/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(serverName)||(!Buffer.isBuffer(ca)&&typeof ca!=='string')||!ca.length||Buffer.byteLength(ca)>65536||(token!==undefined&&(typeof token!=='string'||!token||token.length>4096||/[\r\n]/.test(token))))throw new Error('Invalid private engine configuration');
+    if(!isPrivateIPv4(address)||typeof serverName!=='string'||serverName.length>253||!serverName||isIP(serverName)||!/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(serverName)||(!Buffer.isBuffer(ca)&&typeof ca!=='string')||!ca.length||Buffer.byteLength(ca)>65536||(token!==undefined&&!validHeaderCredential(token)))throw new Error('Invalid private engine configuration');
+    privateTarget=Object.freeze({address,serverName,ca:Buffer.isBuffer(ca)?Buffer.from(ca):ca,token});
   }
   const server=createServer(async(req,res)=>{
     const discovery=req.method==='GET'&&req.url==='/v1/models',chat=req.method==='POST'&&req.url==='/v1/chat/completions',embedding=enableEmbeddings===true&&req.method==='POST'&&req.url==='/v1/embeddings';
@@ -36,7 +39,7 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
       upstream=await new Promise((resolve,reject)=>{
         const headers=chat?{'content-type':'application/json','accept':'text/event-stream'}:embedding?{'content-type':'application/json',accept:'application/json'}:{accept:'application/json'};
         if(privateTarget?.token)headers.authorization=`Bearer ${privateTarget.token}`;
-        const destination=privateTarget?{hostname:privateTarget.serverName,servername:privateTarget.serverName,ca:privateTarget.ca,rejectUnauthorized:true,family:4,autoSelectFamily:false,lookup:(_host,options,callback)=>{const address=dependencies.testAddress||privateTarget.address;return options.all?callback(null,[{address,family:4}]):callback(null,address,4);}}:{hostname:'127.0.0.1'};
+        const destination=privateTarget?{hostname:privateTarget.serverName,servername:privateTarget.serverName,ca:privateTarget.ca,rejectUnauthorized:true,family:4,autoSelectFamily:false,lookup:(_host,options,callback)=>{const address=testAddress||privateTarget.address;return options.all?callback(null,[{address,family:4}]):callback(null,address,4);}}:{hostname:'127.0.0.1'};
         const outgoing=(privateTarget?httpsRequest:httpRequest)({...destination,port,path:req.url,method:req.method,agent:false,headers,signal:controller.signal},resolve);
         outgoing.on('error',reject);outgoing.end(chat||embedding?Buffer.concat(chunks):undefined);
       });

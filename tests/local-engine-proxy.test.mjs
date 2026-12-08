@@ -45,10 +45,13 @@ test('private engine requires pinned private IP and verified TLS identity',async
   const ca=readFileSync(cert),engine=createHttpsServer({key:readFileSync(key),cert:ca},(req,res)=>{seen={authorization:req.headers.authorization,servername:req.socket.servername,url:req.url};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'private-model'}]}));});
   engine.listen(0,'127.0.0.1');await once(engine,'listening');const port=engine.address().port;
   const target={address:'10.1.2.3',serverName:'engine.test',ca,token:'private-fixture-token'};
-  const proxy=createLocalEngineProxy({socketPath:socket,port,privateTarget:target},{testAddress:'127.0.0.1'});
+  const dependencies={testAddress:'127.0.0.1'};
+  const proxy=createLocalEngineProxy({socketPath:socket,port,privateTarget:target},dependencies);
   try{
     for(const address of ['127.0.0.1','169.254.169.254','8.8.8.8','localhost','::1'])assert.throws(()=>createLocalEngineProxy({socketPath:socket,port,privateTarget:{...target,address}}),/Invalid private/);
     assert.throws(()=>createLocalEngineProxy({socketPath:socket,port,privateTarget:{...target,serverName:'127.0.0.1'}}),/Invalid private/);
+    assert.throws(()=>createLocalEngineProxy({socketPath:socket,port,privateTarget:{...target,token:'bad\u0000token'}}),/Invalid private/);
+    target.address='169.254.169.254';target.serverName='untrusted.test';target.token='changed';target.ca.fill(0);dependencies.testAddress='127.0.0.2';
     await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});assert.deepEqual(await transport.discover(),['private-model']);
     assert.deepEqual(seen,{authorization:'Bearer private-fixture-token',servername:'engine.test',url:'/v1/models'});
   }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
