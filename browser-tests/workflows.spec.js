@@ -255,6 +255,10 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Operational snapshot'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Account usage'})).toBeVisible();
+  await page.getByText('Declared operations',{exact:true}).click();
+  await page.getByText('Review schemas for lookup',{exact:true}).click();
+  await expect(page.getByLabel('Input schema for browser-fixture lookup')).toContainText('object');
+  await expect(page.getByLabel('Output schema for browser-fixture lookup')).toContainText('object');
   await page.getByText('Manage connector access',{exact:true}).click();
   const connectorGrant=page.getByLabel('Connector browser-fixture access for browseruser');await expect(connectorGrant).toBeEnabled();
   if(await connectorGrant.isChecked()){await connectorGrant.click();await expect(connectorGrant).not.toBeChecked();await expect(connectorGrant).toBeEnabled();}

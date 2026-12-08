@@ -241,7 +241,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return {dailyRequestLimit:body.dailyRequestLimit};
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
-  app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list()}));
+  app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list().map(connector=>connector.version===2?{...connector,operations:connector.operations.map(operation=>({...operation,fingerprint:connectorOperationFingerprint(connector,operation)}))}:connector)}));
   app.get('/api/admin/mcp-connections',{preHandler:admin},async()=>({connections:db.prepare('SELECT id,name,endpoint,credential_ciphertext IS NOT NULL AS has_credential FROM mcp_connections ORDER BY name,id').all()}));
   app.post('/api/admin/mcp-connections',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
@@ -522,19 +522,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const fingerprint=connectorOperationFingerprint(connector,connector.operations.find(operation=>operation.id===request.params.operationId));
     const rows=db.prepare('SELECT u.id,u.username,u.suspended,b.manifest_hash FROM connector_operation_grants g JOIN users u ON u.id=g.user_id LEFT JOIN connector_operation_bindings b ON b.connector_id=g.connector_id AND b.user_id=g.user_id AND b.operation_id=g.operation_id WHERE g.connector_id=? AND g.operation_id=? ORDER BY u.username').all(connector.id,request.params.operationId);
     const sanitize=rows=>rows.map(({id,username,suspended})=>({id,username,suspended}));
-    return {grants:sanitize(rows.filter(row=>row.manifest_hash===fingerprint)),staleGrants:sanitize(rows.filter(row=>row.manifest_hash!==fingerprint))};
+    return {fingerprint,grants:sanitize(rows.filter(row=>row.manifest_hash===fingerprint)),staleGrants:sanitize(rows.filter(row=>row.manifest_hash!==fingerprint))};
   });
   app.put('/api/admin/connectors/:id/operations/:operationId/grants/:userId',{preHandler:admin},async(request,reply)=>{
-    if(!request.body||typeof request.body!=='object'||Array.isArray(request.body)||typeof request.body.granted!=='boolean'||Object.keys(request.body).length!==1)return reply.code(400).send({error:'Invalid grant'});
+    if(!request.body||typeof request.body!=='object'||Array.isArray(request.body)||typeof request.body.granted!=='boolean'||Object.keys(request.body).some(key=>!['granted','expectedFingerprint'].includes(key))||(request.body.granted?(typeof request.body.expectedFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(request.body.expectedFingerprint)):Object.hasOwn(request.body,'expectedFingerprint')))return reply.code(400).send({error:'Invalid grant'});
     const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server'&&c.version===2);
     if(!connector?.operations?.some(operation=>operation.id===request.params.operationId))return reply.code(404).send({error:'Connector operation not found'});
     if(request.body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
+    const fingerprint=connectorOperationFingerprint(connector,connector.operations.find(operation=>operation.id===request.params.operationId));
+    if(request.body.granted&&request.body.expectedFingerprint!==fingerprint)return reply.code(409).send({error:'Operation declaration changed. Reload administration and review it again.'});
     db.exec('BEGIN IMMEDIATE');
     try{
       if(!db.prepare('SELECT g.user_id FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? AND g.user_id=? AND u.suspended=0').get(connector.id,request.params.userId)){db.exec('ROLLBACK');return reply.code(404).send({error:'Account or connector grant unavailable'});}
       if(request.body.granted){
         db.prepare('INSERT OR IGNORE INTO connector_operation_grants(connector_id,user_id,operation_id,granted_by,created_at) VALUES(?,?,?,?,?)').run(connector.id,request.params.userId,request.params.operationId,request.adminUser.id,Date.now());
-        const fingerprint=connectorOperationFingerprint(connector,connector.operations.find(operation=>operation.id===request.params.operationId));
         db.prepare('INSERT INTO connector_operation_bindings VALUES(?,?,?,?) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET manifest_hash=excluded.manifest_hash').run(connector.id,request.params.userId,request.params.operationId,fingerprint);
       }
       else db.prepare('DELETE FROM connector_operation_grants WHERE connector_id=? AND user_id=? AND operation_id=?').run(connector.id,request.params.userId,request.params.operationId);

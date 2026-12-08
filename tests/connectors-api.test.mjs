@@ -66,11 +66,12 @@ test('operation grants are admin-managed, scoped and invalidate in-flight result
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),other=await createUser(db,'other','other-password-long');
     const adminHeaders={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},token=issueSession(db,user.id),otherToken=issueSession(db,other.id),userHeaders={cookie:`watcher_session=${token}`,'x-watcher-request':'1'};
     const grant=`/api/admin/connectors/fixture/grants/${user.id}`,operation=`/api/admin/connectors/fixture/operations/lookup/grants/${user.id}`;
-    assert.equal((await app.inject({method:'PUT',url:operation,headers:userHeaders,payload:{granted:true}})).statusCode,403);
-    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,404);
+    const fingerprint=(await app.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json().fingerprint;
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:userHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,403);
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,404);
     await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
     await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
-    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json().grants[0].id,user.id);
     const changedRegistry=new ConnectorRegistry();
     changedRegistry.register({id:'fixture',version:2,environment:'server',operations:[{id:'lookup',description:'Changed operation',effect:'writes',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async()=>({})});
@@ -78,15 +79,16 @@ test('operation grants are admin-managed, scoped and invalidate in-flight result
     const changedApp=buildApp(openDatabase(path),{connectorRegistry:changedRegistry});
     try{
       const listing=(await changedApp.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json();assert.deepEqual(listing.grants,[]);assert.equal(listing.staleGrants[0].id,user.id);
-      assert.equal((await changedApp.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+      assert.equal((await changedApp.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,409);
+      assert.equal((await changedApp.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:listing.fingerprint}})).statusCode,200);
       await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
       assert.deepEqual(await executeAuthorizedConnectorOperation(db,changedRegistry,token,'fixture','lookup',{}),{});
     }finally{await changedApp.close();}
-    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}})).statusCode,200);
 
     await assert.rejects(executeAuthorizedConnectorOperation(db,registry,otherToken,'fixture','lookup',{}),/denied/);
     const pending=executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{});await entered;
-    await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}});release();
+    await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true,expectedFingerprint:fingerprint}});release();
     await assert.rejects(pending,/denied|cancelled/);
     assert.deepEqual(await executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),{value:'fixture'});
     await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
