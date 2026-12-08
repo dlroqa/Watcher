@@ -57,7 +57,15 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Search saved memories').fill('garden');
   await page.getByRole('button',{name:'Select shown for indexing'}).click();
   await expect(page.getByText('2 of 2 memories selected for indexing.')).toBeVisible();
+  await page.getByText('Review indexing selection',{exact:true}).click();
+  const selectionReview=page.locator('.selection-review');
+  await expect(selectionReview.getByText('A private saved fact',{exact:true})).toBeVisible();
+  await selectionReview.getByRole('button',{name:'Remove A private saved fact from indexing selection'}).click();
+  await expect(page.getByText('1 of 2 memories selected for indexing.')).toBeVisible();
+  await expect(selectionReview.getByText('A private saved fact',{exact:true})).toHaveCount(0);
+  await page.getByText('Review indexing selection',{exact:true}).click();
   await page.getByLabel('Search saved memories').clear();
+  await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();
   await expect(page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'})).toBeChecked();
   await expect(page.getByRole('checkbox',{name:'Include A different garden note edited in semantic index'})).toBeChecked();
   await page.getByRole('button',{name:'Clear indexing selection'}).click();
