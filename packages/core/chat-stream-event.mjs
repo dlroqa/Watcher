@@ -11,6 +11,7 @@ export function parseChatEvent(data){
   if(!Array.isArray(parsed.choices))throw new Error('Provider sent an invalid stream event.');
   const choice=parsed.choices[0];
   if(parsed.choices.length&&!object(choice))throw new Error('Provider sent an invalid stream event.');
+  if(choice?.finish_reason!=null&&typeof choice.finish_reason!=='string')throw new Error('Provider sent an invalid stream event.');
   const delta=choice?.delta;
   if(delta!=null&&!object(delta))throw new Error('Provider sent an invalid stream event.');
   if(choice&&delta==null&&choice.finish_reason==null)throw new Error('Provider sent an invalid stream event.');
@@ -23,5 +24,6 @@ export function parseChatEvent(data){
   if((Array.isArray(delta?.tool_calls)&&delta.tool_calls.length)||delta?.function_call!=null||['tool_calls','function_call'].includes(choice?.finish_reason))issue='Provider requested a tool call; automatic tool execution is not available.';
   else if(choice?.finish_reason==='length')issue='Provider stopped at its output limit; the response is incomplete.';
   else if(choice?.finish_reason==='content_filter')issue='Provider filtered the response; it may be incomplete.';
+  else if(choice?.finish_reason!=null&&choice.finish_reason!=='stop')issue='Provider stopped for an unrecognized reason; the response may be incomplete.';
   return {content,refusal,issue};
 }

@@ -26,7 +26,8 @@ test('synthetic checks reject events that chat cannot complete',async()=>{
     JSON.stringify({choices:[{delta:{refusal:'private fixture refusal'}}]}),
     JSON.stringify({choices:[{delta:{refusal:{secret:'private fixture'}}}]}),
     JSON.stringify({choices:[{delta:{content:[{text:'private fixture'}]}}]}),
-    ...['length','content_filter','tool_calls','function_call'].map(finish_reason=>JSON.stringify({choices:[{delta:{},finish_reason}]})),
+    ...['length','content_filter','tool_calls','function_call','private fixture'].map(finish_reason=>JSON.stringify({choices:[{delta:{},finish_reason}]})),
+    JSON.stringify({choices:[{delta:{},finish_reason:{secret:'private fixture'}}]}),
     JSON.stringify({choices:[{delta:{tool_calls:[{function:{name:'private fixture'}}]}}]}),
     JSON.stringify({choices:[{delta:{function_call:{name:'private fixture'}}}]})];
   for(const event of rejected)await assert.rejects(checkSyntheticStream(Readable.from([text,`data: ${event}\n\n`,done])),error=>!error.message.includes('private fixture'));
@@ -40,7 +41,7 @@ test('older synthetic evidence is not treated as verified under stricter checks'
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v3','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
+    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v4','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
     db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
     const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
     assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);

@@ -80,3 +80,13 @@ test('provider tool requests are never mistaken for completed text',async()=>{
   }
   await assert.rejects(readChatStream(stream(['data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n']),()=>{}),/automatic tool execution/);
 });
+
+
+test('unrecognized and malformed finish reasons do not silently complete',async()=>{
+  const seen=[];
+  const unknown=JSON.stringify({choices:[{delta:{content:'partial'},finish_reason:'private-fixture'}]});
+  await assert.rejects(readChatStream(stream([`data: ${unknown}\n\ndata: [DONE]\n\n`]),value=>seen.push(value)),error=>/unrecognized reason/.test(error.message)&&!error.message.includes('private-fixture'));
+  assert.deepEqual(seen,['partial']);
+  const malformed=JSON.stringify({choices:[{delta:{},finish_reason:{secret:'private-fixture'}}]});
+  await assert.rejects(readChatStream(stream([`data: ${malformed}\n\n`]),()=>{}),error=>/invalid stream event/.test(error.message)&&!error.message.includes('private-fixture'));
+});
