@@ -75,3 +75,12 @@ test('MCP deadline interrupts DNS and cancellation stops a request',async()=>{
   const controller=new AbortController(),pending=createMcpTransport('https://mcp.test',{},dependencies).request(message,{signal:controller.signal});
   controller.abort(new Error('cancelled by user'));await assert.rejects(pending,/cancelled by user/);
 });
+
+
+test('closing the transport aborts pending resolution and prevents reuse',async()=>{
+  let started;const entered=new Promise(resolve=>{started=resolve;});
+  const dependencies={resolveEndpoint:()=>{started();return new Promise(()=>{});}},transport=createMcpTransport('https://mcp.test',{},dependencies);
+  const pending=transport.request({jsonrpc:'2.0',id:1,method:'initialize'}),rejected=assert.rejects(pending,/transport closed/);await entered;
+  await Promise.all([transport.close(),transport.close()]);await rejected;
+  assert.throws(()=>transport.request({jsonrpc:'2.0',id:2,method:'tools/list'}),/closed/);
+});

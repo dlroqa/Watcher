@@ -7,13 +7,15 @@ import {validHeaderCredential} from './header-credential.mjs';
 export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxResponseBytes=262144}={},dependencies={}){
   if(credential!==undefined&&(!validHeaderCredential(credential)))throw new Error('Invalid MCP credential');
   if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw new Error('Invalid MCP transport limits');
-  let session,closed=false;
+  let session,closed=false,closePromise;
+  const lifecycle=new AbortController();
   async function post(message,{signal,protocolVersion}={},notification=false,terminate=false){
     const body=terminate?'':JSON.stringify(message);
     if(Buffer.byteLength(body)>65536)throw new Error('MCP request limit exceeded');
-    const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('MCP request cancelled'));
+    const activeSignal=terminate?signal:signal?AbortSignal.any([signal,lifecycle.signal]):lifecycle.signal;
+    const controller=new AbortController(),cancel=()=>controller.abort(activeSignal?.reason||new Error('MCP request cancelled'));
     const timer=setTimeout(()=>controller.abort(new Error('MCP request deadline exceeded')),terminate?Math.min(timeoutMs,2000):timeoutMs);
-    if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+    if(activeSignal?.aborted)cancel();else activeSignal?.addEventListener('abort',cancel,{once:true});
     try{
       const {url,address}=await new Promise((resolve,reject)=>{
         const abort=()=>{controller.signal.removeEventListener('abort',abort);reject(controller.signal.reason);};
@@ -58,6 +60,7 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       }
       if(isJson){try{result=JSON.parse(text+decoder.decode());}catch{throw new Error('Invalid MCP JSON');}}
       else if(!result){text+=decoder.decode();parseEvents(true);}
+      if(controller.signal.aborted)throw controller.signal.reason;
       if(!result)throw new Error('MCP response ended before result');
       if(message.method==='initialize'&&response.headers['mcp-session-id']!==undefined){
         const id=response.headers['mcp-session-id'];
@@ -65,11 +68,11 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
         session=id;
       }
       return result;
-    }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+    }finally{clearTimeout(timer);activeSignal?.removeEventListener('abort',cancel);}
   }
   return {
     request:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options);},
     notify:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options,true);},
-    close:async()=>{if(closed)return;closed=true;if(!session)return;try{await post(null,{protocolVersion:'2025-11-25'},false,true);}finally{session=undefined;}}
+    close:async()=>{if(!closed){closed=true;lifecycle.abort(new Error('MCP transport closed'));closePromise=(async()=>{if(!session)return;try{await post(null,{protocolVersion:'2025-11-25'},false,true);}finally{session=undefined;}})();}await closePromise;}
   };
 }
