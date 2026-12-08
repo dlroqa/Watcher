@@ -345,6 +345,15 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
+  const failedRediscovery=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture discovery failed'})});
+  await page.route('**/api/mcp-connections/*/tools',failedRediscovery);await page.getByRole('button',{name:'Discover tools'}).click();
+  await expect(page.getByRole('alert')).toContainText('Fixture discovery failed');await expect(page.getByText('Input schema',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Select fixture_tool'})).toHaveCount(0);
+  await page.unroute('**/api/mcp-connections/*/tools',failedRediscovery);await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
+  const changeToolPolicy=async names=>await page.evaluate(async({connectionName,names})=>{const connections=await (await fetch('/api/admin/mcp-connections')).json(),connection=connections.connections.find(item=>item.name===connectionName);const path=`/api/admin/mcp-connections/${connection.id}/tool-policy`,policy=await (await fetch(path)).json();const result=await fetch(path,{method:'PUT',headers:{'content-type':'application/json','x-watcher-request':'1'},body:JSON.stringify({restricted:true,names,expectedEpoch:policy.epoch})});if(!result.ok)throw new Error('Fixture policy update failed');},{connectionName,names});
+  await changeToolPolicy([]);await page.getByRole('button',{name:'Discover tools'}).click();
+  await expect(page.getByText('Available tools: none')).toBeVisible();await expect(page.getByText('Input schema',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Select fixture_tool'})).toHaveCount(0);
+  await changeToolPolicy(['fixture_tool']);await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
+
   await page.getByLabel('Tool arguments').fill('{"wait":true}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
