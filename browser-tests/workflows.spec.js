@@ -430,6 +430,8 @@ test('administrator creates an account through the interface',async({page},testI
 
   await page.getByRole('button',{name:'Back to chat'}).click();
   await page.getByRole('button',{name:'MCP connections'}).click();
+  await expect(page.getByLabel('Daily MCP usage')).toContainText(/\d+ \/ 100 MCP tool-call attempts today/);
+  await page.getByRole('button',{name:'Refresh MCP usage'}).click();
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
@@ -450,6 +452,8 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Tool arguments').fill('{"fail":true}');
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByRole('heading',{name:'Tool error'})).toBeVisible();
+  const mcpUsed=(await page.evaluate(async()=>await (await fetch('/api/usage')).json())).mcpUsed;
+  await expect(page.getByLabel('Daily MCP usage')).toContainText(`${mcpUsed} / 100 MCP tool-call attempts today`);
   await expect(page.getByRole('status')).toContainText('The remote tool reported an error');
   await page.getByRole('button',{name:'Add result to chat draft'}).click();
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/MCP tool error from.*untrusted external content/s);

@@ -21,7 +21,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {isIP} from 'node:net';
 
-const sessionCookie='watcher_session';
+const sessionCookie='watcher_session',MCP_DAILY_LIMIT=100;
 function cookies(header='') {
   return Object.fromEntries(header.split(';').map(value=>{
     const index=value.indexOf('=');
@@ -214,9 +214,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const day=new Date().toISOString().slice(0,10);
     const rows=db.prepare(`SELECT u.username,u.suspended,COALESCE(d.requests,0) AS inferenceRequests,
       COALESCE(q.daily_request_limit,(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) AS inferenceLimit,
-      COALESCE(m.calls,0) AS mcpToolCalls,100 AS mcpLimit
+      COALESCE(m.calls,0) AS mcpToolCalls,? AS mcpLimit
       FROM users u LEFT JOIN usage_daily d ON d.user_id=u.id AND d.day=? LEFT JOIN mcp_usage m ON m.user_id=u.id AND m.day=?
-      LEFT JOIN user_quotas q ON q.user_id=u.id WHERE u.username>? ORDER BY u.username LIMIT 51`).all(day,day,cursor??'');
+      LEFT JOIN user_quotas q ON q.user_id=u.id WHERE u.username>? ORDER BY u.username LIMIT 51`).all(MCP_DAILY_LIMIT,day,day,cursor??'');
     const more=rows.length>50,accounts=rows.slice(0,50);
     return {day,accounts,nextCursor:more?accounts[accounts.length-1].username:null};
   });
@@ -468,7 +468,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const expected=approvalContext(body.approval,token,connection,body);
       if(!timingSafeEqual(Buffer.from(approval.context_hash,'hex'),Buffer.from(expected,'hex'))){db.exec('COMMIT');return reply.code(409).send({error:'Call details changed; review the call again'});}
       db.prepare('INSERT OR IGNORE INTO mcp_usage(user_id,day,calls) VALUES(?,?,0)').run(user.id,day);
-      const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<100').run(user.id,day);
+      const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<?').run(user.id,day,MCP_DAILY_LIMIT);
       if(!count.changes){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily MCP call limit reached'});}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.call:${connection.id}:${body.name}`,Date.now());
       db.exec('COMMIT');
@@ -833,7 +833,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const used=db.prepare('SELECT requests FROM usage_daily WHERE user_id=? AND day=?').get(user.id,day)?.requests??0;
     const limit=db.prepare('SELECT daily_request_limit FROM user_quotas WHERE user_id=?').get(user.id)?.daily_request_limit??getSetting('daily_request_limit',100);
     const resetsAt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString();
-    return {used,limit,resetsAt};
+    const mcpUsed=db.prepare('SELECT calls FROM mcp_usage WHERE user_id=? AND day=?').get(user.id,day)?.calls??0;
+    return {used,limit,resetsAt,mcpUsed,mcpLimit:MCP_DAILY_LIMIT};
   });
   app.get('/api/memory/embedding-models',async(request,reply)=>{
     reply.header('cache-control','no-store');

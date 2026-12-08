@@ -68,8 +68,11 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     assert.equal((await approvedCall(app,callUrl,userHeaders,{...payload,name:'unknown'})).statusCode,404);
     const called=await approvedCall(app,callUrl,userHeaders,payload);
     assert.equal(called.statusCode,200);assert.equal(called.json().result.content[0].text,'fixture result');
+    const usage=(await app.inject({method:'GET',url:'/api/usage',headers:userHeaders})).json(),count=db.prepare('SELECT calls FROM mcp_usage WHERE user_id=? AND day=?').get(user.id,new Date().toISOString().slice(0,10)).calls;
+    assert.equal(usage.mcpUsed,count);assert.equal(usage.mcpLimit,100);assert.equal((await app.inject({method:'GET',url:'/api/usage',headers:adminHeaders})).json().mcpUsed,0);
     db.prepare('UPDATE mcp_usage SET calls=100 WHERE user_id=?').run(user.id);
     assert.equal((await approvedCall(app,callUrl,userHeaders,payload)).statusCode,429);
+    assert.equal((await app.inject({method:'GET',url:'/api/usage',headers:userHeaders})).json().mcpUsed,100);
     assert.equal((await app.inject({method:'PUT',url:grantUrl,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:grantsUrl,headers:adminHeaders})).json().grants.length,0);
     assert.equal((await app.inject({method:'POST',url:discoverUrl,headers:userHeaders,payload:{}})).statusCode,404);
