@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 
 async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
+  test.setTimeout(60000);
   await login(page,'browseradmin',testInfo);
   {
   await expect(page.getByLabel('Daily usage')).toBeVisible();
@@ -262,8 +263,18 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Interruption noted')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await page.getByLabel('Message',{exact:true}).fill('Private unfinished draft');
+  const memoryTab=await page.context().newPage();await memoryTab.goto('/');await memoryTab.getByRole('button',{name:'Encrypted memories'}).click();
+  await memoryTab.getByLabel('Vault passphrase',{exact:true}).fill('a different long passphrase');await memoryTab.getByRole('button',{name:'Unlock vault'}).click();
+  await expect(memoryTab.getByText('A private saved fact')).toBeVisible();
+  const streamTab=await page.context().newPage();await streamTab.goto('/');await expect(streamTab.getByLabel('Message',{exact:true})).toBeVisible();
+  let releaseStream,startedStream;const streamGate=new Promise(resolve=>{releaseStream=resolve;}),streamStarted=new Promise(resolve=>{startedStream=resolve;});
+  await streamTab.route('**/api/chat/completions',async route=>{startedStream();await streamGate;try{await route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"choices":[{"delta":{"content":"late private response"}}]}\n\ndata: [DONE]\n\n'});}catch{}});
+  await streamTab.getByLabel('Message',{exact:true}).fill('Pending private request');await streamTab.getByRole('button',{name:'Send'}).click();await streamStarted;
   await page.getByRole('button',{name:'Sign out'}).click();
   await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();
+  await expect(memoryTab.getByRole('button',{name:'Sign in'})).toBeVisible();await expect(memoryTab.getByText('A private saved fact')).toHaveCount(0);
+  await expect(streamTab.getByRole('button',{name:'Sign in'})).toBeVisible();releaseStream();await expect(streamTab.getByText('late private response')).toHaveCount(0);
+  await memoryTab.close();await streamTab.close();
   await login(page,'browseruser');
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue('');
   await page.getByRole('button',{name:'Recall from conversations'}).click();
