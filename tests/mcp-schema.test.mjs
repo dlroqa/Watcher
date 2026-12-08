@@ -22,3 +22,13 @@ test('expensive schemas cannot block the main server thread',async()=>{
   const controller=new AbortController();controller.abort();
   assert.equal(await validateMcpArguments(schema,{},controller.signal),'cancelled');
 });
+
+
+test('asynchronous schemas fail closed for both valid and invalid arguments',async()=>{
+  const schema={$async:true,type:'object',properties:{name:{type:'string'}},required:['name']};
+  for(const dialect of [undefined,'http://json-schema.org/draft-07/schema#']){
+    const candidate=dialect?{...schema,$schema:dialect}:schema;
+    assert.equal(await validateMcpArguments(candidate,{name:'valid'}),'unsupported');
+    assert.equal(await validateMcpArguments(candidate,{name:42}),'unsupported');
+  }
+});

@@ -49,3 +49,24 @@ test('revocation promptly removes only affected pending MCP approvals',async()=>
     db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run('changed','second');assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,0);
   }finally{await app.close();}
 });
+
+
+test('async tool schemas cannot bypass argument validation or invoke the remote tool',async()=>{
+  let calls=0;const tool={name:'fixture',description:'Synthetic',inputSchema:{$async:true,type:'object',properties:{value:{type:'string'}},required:['value']}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'unexpected'}]}};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('fixture','Fixture','https://example.com/mcp');
+    db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    const discovery=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/tools',headers,payload:{}});assert.equal(discovery.statusCode,200);
+    for(const value of ['valid',42]){
+      const details={name:'fixture',arguments:{value},reviewHash:discovery.json().tools[0].reviewHash};
+      const approval=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/approvals',headers,payload:details});assert.equal(approval.statusCode,201);
+      const response=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/call',headers,payload:{...details,approval:approval.json().approval}});
+      assert.equal(response.statusCode,422);assert.match(response.json().error,/cannot be safely validated/);
+    }
+    assert.equal(calls,0);
+  }finally{await app.close();}
+});

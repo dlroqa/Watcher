@@ -11,6 +11,10 @@ try{
   // Unknown keywords and formats fail closed. No remote loading or data mutation.
   const ajv=new Validator({strict:false,strictSchema:true,validateFormats:true,allErrors:false,ownProperties:true});
   addFormats(ajv);
-  const valid=ajv.compile(schema)(args);
+  const validate=ajv.compile(schema);
+  // Async validators return a Promise, which must never be treated as a pass.
+  if(validate.$async)throw new Error('Asynchronous schemas are unsupported');
+  const valid=validate(args);
+  if(typeof valid!=='boolean')throw new Error('Invalid validation result');
   parentPort.postMessage({status:valid?'valid':'invalid'});
 }catch{parentPort.postMessage({status:'unsupported'});}
