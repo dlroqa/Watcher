@@ -46,3 +46,15 @@ test('changing and restoring context bounds invalidates an active inference requ
     release();const response=await pending;assert.notEqual(response.statusCode,200);assert.doesNotMatch(response.body,/private stale output/);
   }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('local UTF-8 request limit rejects oversized multilingual input before accounting',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:'/private/unused-fixture.sock'});
+  try{
+    const user=await createUser(db,'user','user-password-long'),headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture-模型');
+    const listed=(await app.inject({method:'GET',url:'/api/models',headers})).json().models[0];assert.ok(listed.maxJsonBytes>130000&&listed.maxJsonBytes<131072);
+    const messages=Array.from({length:3},()=>({role:'user',content:'界'.repeat(16000)}));assert.ok(JSON.stringify(messages).length<100000);
+    const response=await app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages}});
+    assert.equal(response.statusCode,400);assert.match(response.json().error,/byte limit/);assert.equal(db.prepare('SELECT count(*) AS n FROM usage_daily WHERE user_id=?').get(user.id).n,0);
+  }finally{await app.close();}
+});

@@ -3,8 +3,8 @@ import {openDatabase} from './database.mjs';
 import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream,openProviderModels} from './outbound.mjs';
-import {createOpenAIProvider,createLocalProvider,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
-import {createLocalInferenceTransport} from './local-inference-transport.mjs';
+import {createOpenAIProvider,createLocalProvider,formatChatRequest,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
+import {createLocalInferenceTransport,MAX_LOCAL_REQUEST_BYTES,maxLocalMessagesBytes} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
 import {validModelId,validDiscoveryPath} from './model-discovery.mjs';
@@ -795,7 +795,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.get('/api/models',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
     if(!user)return reply.code(401).send({error:'Authentication required'});
-    return {models:modelMetadata(db.prepare(`SELECT m.id,m.model_id,p.name AS provider,COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id))};
+    const rows=db.prepare(`SELECT m.id,m.model_id,p.name AS provider,l.provider_id IS NOT NULL AS isLocal,COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id);
+    return {models:modelMetadata(rows.map(({isLocal,...row})=>({...row,maxJsonBytes:isLocal?maxLocalMessagesBytes(row.model_id):null})))};
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
@@ -847,6 +848,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(c.max_messages,50) AS max_messages,COALESCE(c.max_json_chars,100000) AS max_json_chars,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
     if(messages.length>selected.max_messages||JSON.stringify(messages).length>selected.max_json_chars)return reply.code(400).send({error:'Model context limit exceeded; refresh models and reduce the request'});
+    const maxOutputTokens=getSetting('max_output_tokens',2048);
+    if(selected.is_local&&Buffer.byteLength(JSON.stringify(formatChatRequest({model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens})))>MAX_LOCAL_REQUEST_BYTES)return reply.code(400).send({error:'Local model request exceeds the byte limit; reduce the request'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
     else try {if(selected.credential_ciphertext)credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
@@ -872,7 +875,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
     checkSession();
     if(controller.signal.aborted){cleanup();return reply.code(403).send({error:'Session or model access changed'});}
-    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,authMode:selected.auth_mode,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens:getSetting('max_output_tokens',2048),signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
+    try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,authMode:selected.auth_mode,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens,signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}
     checkSession();
     if(controller.signal.aborted){upstream.destroy();cleanup();return reply.code(401).send({error:'Session unavailable'});}
     let bytes=0;

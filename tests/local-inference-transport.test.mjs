@@ -5,7 +5,20 @@ import {mkdtempSync,rmSync,chmodSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
-import {createLocalInferenceTransport} from '../server/local-inference-transport.mjs';
+import {createLocalInferenceTransport,MAX_LOCAL_REQUEST_BYTES,maxLocalMessagesBytes} from '../server/local-inference-transport.mjs';
+import {formatChatRequest} from '../server/openai-provider.mjs';
+
+test('local message budget reserves UTF-8 model and output-field overhead',()=>{
+  for(const model of ['fixture','模型/fixture']){
+    const budget=maxLocalMessagesBytes(model),empty=[{role:'user',content:''}],filler=budget-Buffer.byteLength(JSON.stringify(empty));
+    const messages=[{role:'user',content:'x'.repeat(filler)}];assert.equal(Buffer.byteLength(JSON.stringify(messages)),budget);
+    for(const outputLimitParameter of ['max_tokens','max_completion_tokens','none']){
+      const body=formatChatRequest({model,messages,outputLimitParameter,maxOutputTokens:8192});
+      assert.ok(Buffer.byteLength(JSON.stringify(body))<=MAX_LOCAL_REQUEST_BYTES);
+      if(outputLimitParameter==='max_completion_tokens')assert.equal(Buffer.byteLength(JSON.stringify(body)),MAX_LOCAL_REQUEST_BYTES);
+    }
+  }
+});
 
 test('operator socket confines local inference to the fixed path without credentials',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-local-')),path=join(dir,'engine.sock');let request;

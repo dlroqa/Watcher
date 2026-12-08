@@ -3,6 +3,12 @@ import {lstatSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
 import {parseModelList} from './model-discovery.mjs';
 
+export const MAX_LOCAL_REQUEST_BYTES=131072;
+// Reserve the largest supported output-limit field and value for browser selection.
+export function maxLocalMessagesBytes(model){
+  return MAX_LOCAL_REQUEST_BYTES-(Buffer.byteLength(JSON.stringify({model,messages:[],stream:true,max_completion_tokens:8192}))-2);
+}
+
 // The deployment operator supplies this path, never an API requester. Its
 // private directory is the security boundary against replacing the socket.
 export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalTimeoutMs=120000}){
@@ -14,7 +20,7 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
   }
   async function localStream({body,signal}){
     const serialized=JSON.stringify(body);
-    if(typeof serialized!=='string'||Buffer.byteLength(serialized)>131072)throw new Error('Local inference request exceeds limit');
+    if(typeof serialized!=='string'||Buffer.byteLength(serialized)>MAX_LOCAL_REQUEST_BYTES)throw new Error('Local inference request exceeds limit');
     checkSocket();
     const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Local request cancelled'));
     const timer=setTimeout(()=>controller.abort(new Error('Local inference deadline exceeded')),totalTimeoutMs);

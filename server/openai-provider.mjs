@@ -14,6 +14,13 @@ export function validateLocalDetails(body){
   return {name:body.name.trim()};
 }
 
+export function formatChatRequest({model,messages,outputLimitParameter,maxOutputTokens}){
+  if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
+  const body={model,messages,stream:true};
+  if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
+  return body;
+}
+
 // Adapters format protocol requests; the gateway owns authorization, model
 // registration, quota accounting, checks, and response limits.
 export function createOpenAIProvider(transport,{discover}={}){
@@ -29,9 +36,7 @@ export function createOpenAIProvider(transport,{discover}={}){
       try{return await discover(target,{credential,authMode,signal});}catch(error){throw providerFailure(signal,error);}
     },
     async stream({endpoint,credential,authMode='bearer',model,messages,outputLimitParameter,maxOutputTokens,signal}){
-      if(!['max_tokens','max_completion_tokens','none'].includes(outputLimitParameter))throw new Error('Invalid output limit configuration');
-      const body={model,messages,stream:true};
-      if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
+      const body=formatChatRequest({model,messages,outputLimitParameter,maxOutputTokens});
       try{return await transport(endpoint,{credential,authMode,signal,body});}catch(error){throw providerFailure(signal,error);}
     },
     async check(request){const stream=await this.stream(request);try{await checkSyntheticStream(stream,request.signal);}catch(error){throw providerFailure(request.signal,error);}}

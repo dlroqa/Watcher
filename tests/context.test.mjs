@@ -34,3 +34,11 @@ test('model context limits select a bounded suffix and reject oversized latest m
   const escaped=selectContext([{role:'user',content:'old'},{role:'user',content:'\u0000'.repeat(30)}],{maxMessages:50,maxJsonChars:256});
   assert.ok(JSON.stringify(escaped.messages).length<=256);
 });
+
+test('local byte bounds select a multilingual suffix without changing history',()=>{
+  const history=Array.from({length:6},(_,i)=>({role:i%2?'assistant':'user',content:'界'.repeat(16000)}));
+  const cloud=selectContext(history),local=selectContext(history,{maxJsonBytes:130000});
+  assert.equal(cloud.messages.length,6);assert.ok(new TextEncoder().encode(JSON.stringify(cloud.messages)).length>130000);
+  assert.equal(local.messages.length,2);assert.equal(local.omitted,4);assert.ok(new TextEncoder().encode(JSON.stringify(local.messages)).length<=130000);
+  assert.equal(history.length,6);assert.throws(()=>selectContext(history,{maxJsonBytes:0}),/Invalid model context/);
+});
