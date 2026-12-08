@@ -274,6 +274,11 @@ test('administrator creates an account through the interface',async({page},testI
   await localCard.getByRole('button',{name:'Save capabilities'}).click();
   await expect(page.getByText('Declared capabilities saved.')).toBeVisible();
   await expect(localCard.getByText('Verified capabilities: none.')).toBeVisible();
+  await localCard.getByText('Context limits for fixture-local').click();const maxMessages=localCard.getByLabel('Maximum messages for fixture-local'),maxJson=localCard.getByLabel('Maximum JSON characters for fixture-local');
+  await expect(maxMessages).toBeEnabled();await maxMessages.fill('3');await maxJson.fill('512');await localCard.getByRole('button',{name:'Save context limits'}).click();
+  await expect(localCard.getByText('Model context limits saved. Users should refresh their model list.')).toBeVisible();await expect(maxMessages).toBeEnabled();
+  await maxMessages.fill('50');await maxJson.fill('100000');await localCard.getByRole('button',{name:'Save context limits'}).click();await expect(maxMessages).toBeEnabled();
+
   await localCard.getByRole('button',{name:'Enable',exact:true}).click();
   const malformedModels=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({code:'provider_invalid_response',error:'private upstream details'})});
   await page.route('**/api/admin/providers/*/discover',malformedModels);await localCard.getByRole('button',{name:'Discover models'}).click();

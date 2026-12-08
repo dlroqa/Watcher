@@ -24,3 +24,13 @@ test('context marks incomplete assistant responses without mutating saved messag
   const oversized=selectContext([{role:'assistant',content:'x'.repeat(16000),status:'incomplete'},{role:'user',content:'continue'}]);
   assert.equal(oversized.omitted,1);assert.equal(oversized.messages.length,1);
 });
+
+test('model context limits select a bounded suffix and reject oversized latest messages',()=>{
+  const history=[{role:'user',content:'old'},{role:'assistant',content:'previous'},{role:'user',content:'latest'}];
+  const result=selectContext(history,{maxMessages:2,maxJsonChars:256});assert.deepEqual(result.messages,history.slice(1));assert.equal(result.omitted,1);assert.equal(history.length,3);
+  assert.throws(()=>selectContext([{role:'user',content:'x'.repeat(300)}],{maxMessages:2,maxJsonChars:256}),/too large/);
+  assert.throws(()=>selectContext(history,{maxMessages:0}),/Invalid model context/);
+  assert.throws(()=>selectContext(history,{maxJsonChars:100001}),/Invalid model context/);
+  const escaped=selectContext([{role:'user',content:'old'},{role:'user',content:'\u0000'.repeat(30)}],{maxMessages:50,maxJsonChars:256});
+  assert.ok(JSON.stringify(escaped.messages).length<=256);
+});

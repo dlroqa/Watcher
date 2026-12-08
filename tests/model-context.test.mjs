@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from '../server/database.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
+import {buildApp} from '../server/index.mjs';
+
+async function setup(db){
+  const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+  db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','');
+  db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+  const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'});return {admin,user,ah:headers(admin.id),uh:headers(user.id)};
+}
+
+test('model context bounds are admin-controlled, exposed to users and enforced before accounting',async()=>{
+  let calls=0;const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>{calls++;return Readable.from(['data: [DONE]\n\n']);}});
+  try{
+    const {user,ah,uh}=await setup(db),url='/api/admin/providers/provider/models/model/context';
+    assert.equal((await app.inject({method:'GET',url})).statusCode,401);assert.equal((await app.inject({method:'GET',url,headers:uh})).statusCode,403);
+    const initial=(await app.inject({method:'GET',url,headers:ah})).json();assert.equal(initial.maxMessages,50);assert.equal(initial.maxJsonChars,100000);
+    for(const payload of [{maxMessages:0,maxJsonChars:256,expectedEpoch:initial.epoch},{maxMessages:2,maxJsonChars:255,expectedEpoch:initial.epoch},{maxMessages:2,maxJsonChars:256,expectedEpoch:-1}])assert.equal((await app.inject({method:'PUT',url,headers:ah,payload})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url,headers:uh,payload:{maxMessages:1,maxJsonChars:256,expectedEpoch:initial.epoch}})).statusCode,403);
+    const saved=await app.inject({method:'PUT',url,headers:ah,payload:{maxMessages:1,maxJsonChars:256,expectedEpoch:initial.epoch}});assert.equal(saved.statusCode,200);assert.ok(saved.json().epoch>initial.epoch);
+    assert.equal((await app.inject({method:'PUT',url,headers:ah,payload:{maxMessages:50,maxJsonChars:100000,expectedEpoch:initial.epoch}})).statusCode,409);
+    const model=(await app.inject({method:'GET',url:'/api/models',headers:uh})).json().models[0];assert.equal(model.maxMessages,1);assert.equal(model.maxJsonChars,256);
+    const send=messages=>app.inject({method:'POST',url:'/api/chat/completions',headers:uh,payload:{model:'model',messages}});
+    assert.equal((await send([{role:'user',content:'first'},{role:'user',content:'second'}])).statusCode,400);
+    assert.equal((await send([{role:'user',content:'x'.repeat(300)}])).statusCode,400);assert.equal(calls,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM usage_daily WHERE user_id=?').get(user.id).n,0);
+    assert.equal((await send([{role:'user',content:'allowed'}])).statusCode,200);assert.equal(calls,1);
+    const unchanged=await app.inject({method:'PUT',url,headers:ah,payload:{maxMessages:1,maxJsonChars:256,expectedEpoch:saved.json().epoch}});assert.equal(unchanged.json().epoch,saved.json().epoch);
+    const restored=await app.inject({method:'PUT',url,headers:ah,payload:{maxMessages:50,maxJsonChars:100000,expectedEpoch:unchanged.json().epoch}});assert.equal(restored.statusCode,200);assert.equal(db.prepare('SELECT count(*) AS n FROM model_context_limits').get().n,0);
+  }finally{await app.close();}
+});
+
+test('changing and restoring context bounds invalidates an active inference request',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-model-context-')),path=join(dir,'db.sqlite');let started,release;
+  const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const db=openDatabase(path),other=openDatabase(path),app=buildApp(db,{providerStream:async()=>{started();await gate;return Readable.from(['data: {"choices":[{"delta":{"content":"private stale output"}}]}\n\ndata: [DONE]\n\n']);}});
+  try{
+    const {uh}=await setup(db);const pending=app.inject({method:'POST',url:'/api/chat/completions',headers:uh,payload:{model:'model',messages:[{role:'user',content:'fixture'}]}});await ready;
+    other.exec("BEGIN IMMEDIATE; INSERT INTO model_context_limits VALUES('model',1,256); DELETE FROM model_context_limits WHERE model_id='model'; COMMIT;");
+    release();const response=await pending;assert.notEqual(response.statusCode,200);assert.doesNotMatch(response.body,/private stale output/);
+  }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
+});

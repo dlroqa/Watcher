@@ -615,6 +615,27 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     return {models:modelMetadata(db.prepare('SELECT id,model_id,enabled FROM models WHERE provider_id=? ORDER BY model_id').all(request.params.id))};
   });
+  app.get('/api/admin/providers/:id/models/:modelId/context',{preHandler:admin},async(request,reply)=>{
+    const model=db.prepare(`SELECT COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars,COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_context_limits c ON c.model_id=m.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?`).get(request.params.modelId,request.params.id);
+    if(!model)return reply.code(404).send({error:'Model not found'});return model;
+  });
+  app.put('/api/admin/providers/:id/models/:modelId/context',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||!Number.isInteger(body.maxMessages)||body.maxMessages<1||body.maxMessages>50||!Number.isInteger(body.maxJsonChars)||body.maxJsonChars<256||body.maxJsonChars>100000||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Invalid model context limits'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const model=db.prepare(`SELECT COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars,COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_context_limits c ON c.model_id=m.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?`).get(request.params.modelId,request.params.id);
+      if(!model){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      if(model.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Model changed; reload the context limits before saving'});}
+      if(model.maxMessages!==body.maxMessages||model.maxJsonChars!==body.maxJsonChars){
+        if(body.maxMessages===50&&body.maxJsonChars===100000)db.prepare('DELETE FROM model_context_limits WHERE model_id=?').run(request.params.modelId);
+        else db.prepare('INSERT INTO model_context_limits VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET max_messages=excluded.max_messages,max_json_chars=excluded.max_json_chars').run(request.params.modelId,body.maxMessages,body.maxJsonChars);
+      }
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.context:${request.params.modelId}`,Date.now());
+      const epoch=db.prepare('SELECT COALESCE((SELECT epoch FROM model_security_epochs WHERE model_id=?),0) AS epoch').get(request.params.modelId).epoch;
+      db.exec('COMMIT');return {maxMessages:body.maxMessages,maxJsonChars:body.maxJsonChars,epoch};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
     db.exec('BEGIN');
     try{
@@ -774,7 +795,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   app.get('/api/models',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
     if(!user)return reply.code(401).send({error:'Authentication required'});
-    return {models:modelMetadata(db.prepare(`SELECT m.id,m.model_id,p.name AS provider FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id))};
+    return {models:modelMetadata(db.prepare(`SELECT m.id,m.model_id,p.name AS provider,COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id))};
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
@@ -823,8 +844,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(request.headers['x-watcher-request']!=='1') return reply.code(403).send({error:'Request header required'});
     const {model,messages}=request.body||{};
     if(typeof model!=='string'||!Array.isArray(messages)||messages.length<1||messages.length>50||messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>16000||Object.keys(m).some(k=>!['role','content'].includes(k)))||JSON.stringify(messages).length>100000) return reply.code(400).send({error:'Invalid messages'});
-    const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
+    const selected=db.prepare(`SELECT m.model_id,p.id,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,COALESCE(o.output_limit_parameter,'max_tokens') AS output_limit_parameter,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(c.max_messages,50) AS max_messages,COALESCE(c.max_json_chars,100000) AS max_json_chars,COALESCE(e.epoch,0) AS epoch,COALESCE(pe.epoch,0) AS provider_epoch FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN provider_options o ON o.provider_id=p.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id LEFT JOIN model_security_epochs e ON e.model_id=m.id LEFT JOIN provider_security_epochs pe ON pe.provider_id=p.id WHERE m.id=? AND m.enabled=1 AND p.enabled=1 AND ${modelAccessSql}`).get(model,user.id);
     if(!selected) return reply.code(404).send({error:'Model unavailable'});
+    if(messages.length>selected.max_messages||JSON.stringify(messages).length>selected.max_json_chars)return reply.code(400).send({error:'Model context limit exceeded; refresh models and reduce the request'});
     let credential;
     if(selected.is_local){if(!localProvider)return reply.code(503).send({error:'Local inference is not configured by the operator'});}
     else try {if(selected.credential_ciphertext)credential=decryptCredential(selected.credential_ciphertext,selected.id);} catch {return reply.code(503).send({error:'Provider unavailable'});}
