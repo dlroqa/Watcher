@@ -464,6 +464,13 @@ test('administrator creates an account through the interface',async({page},testI
   expect(dialog.message()).toContain('before⟦U+202E⟧after');await dialog.accept();await clicking;
   expect((await sentCall).postDataJSON().arguments.bidi).toBe(rawArgument);
   await expect(page.locator('.mcp-result').last()).toContainText('fixture ⟦U+202E⟧result');
+  await expect(page.getByText('This excerpt contains directional controls. They will remain in the chat draft if added.')).toBeVisible();
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Add result to chat draft'}).click();
+  await expect(page.getByRole('heading',{name:'MCP connections'})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Add result to chat draft'}).click();
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/fixture \u202eresult/);
+  await page.getByLabel('Message',{exact:true}).clear();await page.getByRole('button',{name:'MCP connections'}).click();
+  await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
   const failedRediscovery=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture discovery failed'})});
   await page.route('**/api/mcp-connections/*/tools',failedRediscovery);await page.getByRole('button',{name:'Discover tools'}).click();
   await expect(page.getByRole('alert')).toContainText('Fixture discovery failed');await expect(page.getByText('Input schema',{exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Select fixture_tool'})).toHaveCount(0);
