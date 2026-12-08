@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
 
 // Manifests are trusted-host declarations, never permission grants or sandbox claims.
 function connectorManifest(value){
@@ -44,7 +45,7 @@ export class ConnectorRegistry {
     if (this.#entries.has(safeManifest.id)) throw new Error('Duplicate connector');
     const validators=new Map();
     if(safeManifest.version===2){
-      const ajv=new Ajv({strict:true,allErrors:false,validateFormats:false});
+      const ajv=new Ajv({strict:true,allErrors:false});addFormats(ajv);
       try{for(const operation of safeManifest.operations)validators.set(operation.id,{input:ajv.compile(operation.inputSchema),output:ajv.compile(operation.outputSchema)});}
       catch{throw new Error('Invalid connector operation schema');}
     }

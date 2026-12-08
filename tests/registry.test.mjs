@@ -112,3 +112,12 @@ test('version 2 rejects unsafe, malformed and oversized schemas at registration'
  ])assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[operation]}),/Invalid connector operation schema/);
  assert.throws(()=>new ConnectorRegistry().register({...manifest,version:2,operations:[]}),/Invalid connector operations/);
 });
+
+
+test('declared connector schema formats are enforced',async()=>{
+ const registry=new ConnectorRegistry();let calls=0;
+ registry.register({...manifest,version:2,operations:[{id:'run',description:'Run',effect:'unknown',inputSchema:{type:'string',format:'email'},outputSchema:{type:'boolean'}}]},{execute:async()=>{calls++;return true;}});
+ const context={actorId:'a',environment:'browser',grants:['test'],operationGrants:['run']};
+ await assert.rejects(registry.executeOperation('test','run','not an email',context),/input/);assert.equal(calls,0);
+ assert.equal(await registry.executeOperation('test','run','fixture@example.com',context),true);
+});
