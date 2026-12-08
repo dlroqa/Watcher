@@ -5,6 +5,9 @@ const MAX_BACKUP=10*1024*1024,MAX_BACKUP_RECORDS=1000;
 // Leave space for base64 and escaped identifiers in the backup envelope.
 const MAX_VAULT_CIPHERTEXT=5*1024*1024;
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
+function openChannel(){try{return typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;}catch{return null;}}
+function closeChannel(channel){try{channel?.close();}catch{}}
+function announce(account){const channel=openChannel();try{channel?.postMessage({type:'changed',account});}catch{}finally{closeChannel(channel);}}
 const aad=(account,id)=>encoder.encode(JSON.stringify(['watcher-memory-vault',1,account,id]));
 function identifier(value){if(typeof value!=='string'||!value||value.length>256)throw new Error('Invalid vault identifier');}
 function passphrase(value){if(typeof value!=='string'||value.length<12||value.length>1024)throw new Error('Passphrase must contain 12–1024 characters');}
@@ -43,7 +46,7 @@ export async function resetMemoryVault(account){
   identifier(account);const db=await database();
   try{await new Promise((resolve,reject)=>{const tx=db.transaction(['vaults','records'],'readwrite'),range=IDBKeyRange.bound([account,''],[account,[]],false,true);tx.objectStore('vaults').delete(account);tx.objectStore('records').delete(range);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Vault reset failed'));});}
   finally{db.close();}
-  try{const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;channel?.postMessage({type:'changed',account});channel?.close();}catch{}
+  announce(account);
 }
 
 // Restores only into an empty account slot; all records and metadata are added atomically.
@@ -68,6 +71,7 @@ export async function restoreMemoryVault(account,password,backup){
   const db=await database();
   try{await new Promise((resolve,reject)=>{const tx=db.transaction(['vaults','records'],'readwrite'),vaults=tx.objectStore('vaults'),store=tx.objectStore('records'),range=IDBKeyRange.bound([account,''],[account,[]],false,true),existing=store.openKeyCursor(range);existing.onsuccess=()=>{if(existing.result){tx.abort();return;}vaults.add({account,version:1,iterations:ITERATIONS,salt:restoredSalt,...restoredVerifier});for(const record of records)store.add(record);};tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error('Vault restore failed'));});}
   finally{db.close();}
+  announce(account);
 }
 
 export async function createMemoryVault(account,password){
@@ -77,6 +81,7 @@ export async function createMemoryVault(account,password){
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt);
     const verifier=await encrypt(key,account,'$verifier',encoder.encode('watcher-memory-vault-v1'));
     await write(db,'vaults','add',{account,version:1,salt,iterations:ITERATIONS,...verifier});
+    announce(account);
     return new MemoryVault(db,account,key,{account,version:1,salt,iterations:ITERATIONS,...verifier});
   }catch(error){db.close();throw error;}
 }
@@ -93,11 +98,11 @@ export async function unlockMemoryVault(account,password){
 }
 class MemoryVault{
   #db;#account;#key;#channel;#stamp;
-  constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;}
+  constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=openChannel();}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
-  onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};this.#channel?.addEventListener('message',handler);return ()=>this.#channel?.removeEventListener('message',handler);}
-  #notify(){this.#channel?.postMessage({type:'changed',account:this.#account});}
-  lock(){this.#key=null;this.#channel?.close();this.#channel=null;this.#db.close();}
+  onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};try{this.#channel?.addEventListener('message',handler);}catch{}return ()=>{try{this.#channel?.removeEventListener('message',handler);}catch{}};}
+  #notify(){try{this.#channel?.postMessage({type:'changed',account:this.#account});}catch{}}
+  lock(){this.#key=null;closeChannel(this.#channel);this.#channel=null;this.#db.close();}
   async put(id,value){
     identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
     let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
@@ -142,8 +147,7 @@ class MemoryVault{
     if(!this.#key){
       // The transaction can commit after lock closes the database and channel.
       // Announce the change, but never restore a key to the locked instance.
-      const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('watcher-memory-vault-changes'):null;
-      channel?.postMessage({type:'changed',account:this.#account});channel?.close();
+      announce(this.#account);
       throw new Error('Vault was locked after the passphrase changed; unlock with the new passphrase.');
     }
     this.#key=key;this.#stamp=safeStamp(metadata);this.#notify();

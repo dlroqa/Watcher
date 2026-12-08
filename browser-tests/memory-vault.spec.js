@@ -199,13 +199,14 @@ test('vault reset is atomic, account-scoped and invalidates old instances after 
     const afterAbort=await first.get('one');let notified;const changed=new Promise(resolve=>{notified=resolve;});old.onChange(notified);
     await resetMemoryVault('alice');const notification=await Promise.race([changed.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);
     let rejectedAfterReset=false;try{await old.put('late',{text:'must not persist'});}catch{rejectedAfterReset=true;}
-    const otherValue=await other.get('other');await restoreMemoryVault('alice',password,backup);
+    const otherValue=await other.get('other');let notifiedRestore;const restoredNotice=new Promise(resolve=>{notifiedRestore=resolve;});old.onChange(notifiedRestore);
+    await restoreMemoryVault('alice',password,backup);const restoreNotification=await Promise.race([restoredNotice.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);
     let rejectedAfterRestore=false;try{await old.put('late',{text:'must not persist'});}catch{rejectedAfterRestore=true;}
     let deleteRejected=false;try{await old.delete('one');}catch{deleteRejected=true;}
     const restored=await unlockMemoryVault('alice',password),value=await restored.get('one'),late=await restored.get('late');
-    first.lock();old.lock();other.lock();restored.lock();return {aborted,afterAbort,notification,rejectedAfterReset,rejectedAfterRestore,deleteRejected,otherValue,value,late};
+    first.lock();old.lock();other.lock();restored.lock();return {aborted,afterAbort,notification,restoreNotification,rejectedAfterReset,rejectedAfterRestore,deleteRejected,otherValue,value,late};
   });
-  expect(result).toEqual({aborted:true,afterAbort:{text:'original'},notification:true,rejectedAfterReset:true,rejectedAfterRestore:true,deleteRejected:true,otherValue:{text:'other account'},value:{text:'original'},late:null});
+  expect(result).toEqual({aborted:true,afterAbort:{text:'original'},notification:true,restoreNotification:true,rejectedAfterReset:true,rejectedAfterRestore:true,deleteRejected:true,otherValue:{text:'other account'},value:{text:'original'},late:null});
 });
 
 test('encrypted backup restores atomically and rejects wrong passwords or tampering',async({page})=>{
@@ -228,4 +229,23 @@ test('encrypted backup restores atomically and rejects wrong passwords or tamper
     return {conflict,wrong,tampered,wrongAccount,ids,value,plaintext:backup.includes('backup secret')};
   });
   expect(result).toEqual({conflict:true,wrong:true,tampered:true,wrongAccount:true,ids:['one','two'],value:{text:'backup secret'},plaintext:false});
+});
+
+
+test('vault commits remain usable when cross-tab notifications fail',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const original=window.BroadcastChannel,{createMemoryVault,unlockMemoryVault,resetMemoryVault,restoreMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple';
+    try{
+      window.BroadcastChannel=class {constructor(){throw new Error('blocked');}};
+      const first=await createMemoryVault('blocked',password);await first.put('one',{text:'saved despite blocked channel'});const backup=await first.exportBackup();first.lock();
+      await resetMemoryVault('blocked');await restoreMemoryVault('blocked',password,backup);const restored=await unlockMemoryVault('blocked',password),one=await restored.get('one');restored.lock();
+      window.BroadcastChannel=class {postMessage(){throw new Error('blocked');}close(){throw new Error('blocked');}addEventListener(){}removeEventListener(){}};
+      const second=await createMemoryVault('broken',password);await second.put('one',{text:'saved despite post failure'});await second.changePassphrase('a different long passphrase');const two=await second.get('one');second.lock();
+      const reopened=await unlockMemoryVault('broken','a different long passphrase'),again=await reopened.get('one');await reopened.delete('one');reopened.lock();
+      return {one,two,again};
+    }finally{window.BroadcastChannel=original;}
+  });
+  expect(result).toEqual({one:{text:'saved despite blocked channel'},two:{text:'saved despite post failure'},again:{text:'saved despite post failure'}});
 });
