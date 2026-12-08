@@ -54,11 +54,20 @@ test('chat streams, persists locally, exports and stays separated by account',as
 
   await expect(page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'})).toBeChecked();
   await expect(page.getByRole('checkbox',{name:'Include A different garden note edited in semantic index'})).not.toBeChecked();
+  await page.getByLabel('Search saved memories').fill('garden');
+  await page.getByRole('button',{name:'Select shown for indexing'}).click();
+  await expect(page.getByText('2 of 2 memories selected for indexing.')).toBeVisible();
+  await page.getByLabel('Search saved memories').clear();
+  await expect(page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Include A different garden note edited in semantic index'})).toBeChecked();
+  await page.getByRole('button',{name:'Clear indexing selection'}).click();
+  await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();
   await page.getByLabel('Search saved memories').fill('FACT');
   await expect(page.getByText('A private saved fact')).toBeVisible();
   await expect(page.getByText('A different garden note')).toHaveCount(0);
   await page.getByLabel('Search saved memories').fill('missing');
   await expect(page.getByText('No matching memories.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Select shown for indexing'})).toBeDisabled();
   await page.getByLabel('Search saved memories').clear();
   await expect(page.getByText('1 of 2 memories selected for indexing.')).toBeVisible();
   let embeddingRequests=0,sentTexts=[];page.on('request',request=>{if(request.url().endsWith('/api/memory/embeddings')){embeddingRequests++;sentTexts.push(request.postDataJSON().text);}});
