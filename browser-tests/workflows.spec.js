@@ -93,9 +93,22 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const hold=async route=>{started();await gate;try{await route.abort();}catch{}};
   await page.route('**/api/memory/embeddings',hold);
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await received;
+  await expect(page.getByText('Embedding responses received: 0 of 1. The index is ready only after validation and final checks.')).toBeVisible();
   await page.getByRole('button',{name:'Stop semantic operation'}).click();release();
   await expect(page.getByText('Operation stopped. Requests already sent may have been processed and counted.')).toBeVisible();
   await page.unroute('**/api/memory/embeddings',hold);embeddingRequests=0;sentTexts=[];
+  await expect(page.getByLabel('Memory indexing responses')).toHaveCount(0);
+  await page.getByRole('button',{name:'Select all for indexing'}).click();
+  let releaseSecond,startedSecond,seenEmbeddings=0;const secondGate=new Promise(resolve=>{releaseSecond=resolve;}),secondReceived=new Promise(resolve=>{startedSecond=resolve;});
+  const holdSecond=async route=>{if(++seenEmbeddings===1)return route.continue();startedSecond();await secondGate;try{await route.abort();}catch{}};
+  await page.route('**/api/memory/embeddings',holdSecond);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await secondReceived;
+  await expect(page.getByText('Embedding responses received: 1 of 2. The index is ready only after validation and final checks.')).toBeVisible();
+  await page.getByRole('button',{name:'Stop semantic operation'}).click();releaseSecond();
+  await expect(page.getByText('Operation stopped. Requests already sent may have been processed and counted.')).toBeVisible();
+  await page.unroute('**/api/memory/embeddings',holdSecond);
+  await page.getByRole('button',{name:'Clear indexing selection'}).click();await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();embeddingRequests=0;sentTexts=[];
+
   const vaultSource=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:vaultSource}));
   let releaseOther,startedOther;const otherGate=new Promise(resolve=>{releaseOther=resolve;}),otherReceived=new Promise(resolve=>{startedOther=resolve;});
