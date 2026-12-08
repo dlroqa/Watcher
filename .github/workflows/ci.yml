@@ -91,7 +91,7 @@ jobs:
           ENGINE_KIND: ${{ matrix.engine }}
         run: |
           if [ "$ENGINE_KIND" = llama ]; then
-            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:8080 -v "$RUNNER_TEMP/watcher-model:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-fixture -c 512 -t 2
+            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:8080 -v "$RUNNER_TEMP/watcher-model:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-fixture -c 512 -t 2 --temp 0 --seed 42
             echo 'ENGINE_MODEL=watcher-fixture' >> "$GITHUB_ENV"
           else
             docker run -d --name watcher-real-engine -p 127.0.0.1:17651:11434 -v "$RUNNER_TEMP/watcher-model:/models:ro" ollama/ollama:0.40.21
