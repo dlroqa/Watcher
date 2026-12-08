@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {validateMcpArguments} from '../server/mcp-schema.mjs';
 
 test('MCP schemas validate 2020-12 and draft-07 without changing arguments',async()=>{
@@ -31,4 +32,22 @@ test('asynchronous schemas fail closed for both valid and invalid arguments',asy
     assert.equal(await validateMcpArguments(candidate,{name:'valid'}),'unsupported');
     assert.equal(await validateMcpArguments(candidate,{name:42}),'unsupported');
   }
+});
+
+
+test('schema validation retains its slot until the worker terminates',async()=>{
+  for(const trigger of ['message','abort','message-then-abort']){
+    let release,terminated=0,finished=false;const gate=new Promise(resolve=>{release=resolve;}),worker=new EventEmitter();
+    worker.terminate=()=>{terminated++;return gate;};
+    const controller=new AbortController(),pending=validateMcpArguments({type:'object'},{},controller.signal,{workerFactory:()=>worker}).then(result=>{finished=true;return result;});
+    if(trigger==='abort')controller.abort();else{worker.emit('message',{status:'valid'});if(trigger==='message-then-abort')controller.abort();}
+    await new Promise(resolve=>setImmediate(resolve));assert.equal(terminated,1);assert.equal(finished,false);
+    release();assert.equal(await pending,trigger==='message'?'valid':'cancelled');
+  }
+});
+
+test('a worker termination failure cannot authorize a tool call',async()=>{
+  const worker=new EventEmitter();worker.terminate=async()=>{throw new Error('termination failed');};
+  const pending=validateMcpArguments({type:'object'},{},undefined,{workerFactory:()=>worker});worker.emit('message',{status:'valid'});
+  assert.equal(await pending,'unsupported');
 });
