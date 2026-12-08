@@ -50,3 +50,32 @@ test('MCP refuses duplicate tools, invalid calls and server errors',async()=>{
   const serverError=createMcpClient({request:async(message)=>({jsonrpc:'2.0',id:message.id,error:{code:-32603,message:'secret details'}}),notify:async()=>{}});
   await assert.rejects(serverError.initialize(),error=>error.message==='MCP server returned an error');
 });
+
+
+test('closing during initialization signals cancellation and cannot reopen the client',async()=>{
+  let started,release,signal,notified=false,closes=0;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const client=createMcpClient({request:async(message,options)=>{signal=options.signal;started();await gate;return {jsonrpc:'2.0',id:message.id,result:initialization};},notify:async()=>{notified=true;},close:async()=>{closes++;}});
+  const pending=client.initialize();await ready;await Promise.all([client.close(),client.close()]);assert.equal(signal.aborted,true);release();
+  await assert.rejects(pending,/closed|cancelled/);assert.equal(notified,false);assert.equal(closes,1);
+  await assert.rejects(client.initialize(),/closed/);await assert.rejects(client.listTools(),/closed/);
+});
+
+test('closing an active tool call suppresses a late result even if transport ignores cancellation',async()=>{
+  let started,release,signal;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const client=createMcpClient({request:async(message,options)=>{if(message.method==='initialize')return {jsonrpc:'2.0',id:message.id,result:initialization};signal=options.signal;started();await gate;return {jsonrpc:'2.0',id:message.id,result:{content:[{type:'text',text:'late secret'}]}};},notify:async()=>{}});
+  await client.initialize();const pending=client.callTool('fixture',{});await ready;await client.close();assert.equal(signal.aborted,true);release();
+  await assert.rejects(pending,error=>/closed|cancelled/.test(error.message)&&!error.message.includes('late secret'));
+  await assert.rejects(client.callTool('fixture',{}),/closed/);
+});
+
+test('caller cancellation suppresses a late transport response',async()=>{
+  let started,release,signal;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const client=createMcpClient({request:async(message,options)=>{signal=options.signal;started();await gate;return {jsonrpc:'2.0',id:message.id,result:initialization};},notify:async()=>{}});
+  const controller=new AbortController(),pending=client.initialize(controller.signal);await ready;controller.abort();assert.equal(signal.aborted,true);release();await assert.rejects(pending,/cancelled/);await client.close();
+});
+
+test('closing during initialized notification prevents the client becoming ready',async()=>{
+  let started,release,signal;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const client=createMcpClient({request:async(message)=>({jsonrpc:'2.0',id:message.id,result:initialization}),notify:async(_message,options)=>{signal=options.signal;started();await gate;}});
+  const pending=client.initialize();await ready;await client.close();assert.equal(signal.aborted,true);release();await assert.rejects(pending,/closed|cancelled/);await assert.rejects(client.listTools(),/closed/);
+});

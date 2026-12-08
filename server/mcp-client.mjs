@@ -5,26 +5,33 @@ const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 
 export function createMcpClient(transport){
   if(typeof transport?.request!=='function'||typeof transport?.notify!=='function')throw new Error('Invalid MCP transport');
-  let ready=false,initializing=false,nextId=1,toolsEnabled=false;
+  let ready=false,initializing=false,nextId=1,toolsEnabled=false,closed=false,closePromise;
+  const lifecycle=new AbortController();
+  function effectiveSignal(signal){if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid MCP cancellation signal');return signal?AbortSignal.any([signal,lifecycle.signal]):lifecycle.signal;}
+  function checkActive(signal){if(closed||signal.aborted)throw new Error('MCP client closed or request cancelled');}
   async function request(method,params,signal){
-    if(signal?.aborted)throw new Error('MCP request cancelled');
+    const active=effectiveSignal(signal);checkActive(active);
     const id=nextId++;
-    const response=await transport.request({jsonrpc:'2.0',id,method,params},{signal,protocolVersion:method==='initialize'?undefined:VERSION});
+    const response=await transport.request({jsonrpc:'2.0',id,method,params},{signal:active,protocolVersion:method==='initialize'?undefined:VERSION});
+    checkActive(active);
     if(!object(response)||response.jsonrpc!=='2.0'||response.id!==id||('result' in response)===('error' in response))throw new Error('Invalid MCP response');
     if('error' in response)throw new Error('MCP server returned an error');
     if(!object(response.result))throw new Error('Invalid MCP result');
     return response.result;
   }
-  function requireReady(){if(!ready)throw new Error('MCP client is not initialized');if(!toolsEnabled)throw new Error('MCP server does not support tools');}
+  function requireReady(){if(closed)throw new Error('MCP client closed');if(!ready)throw new Error('MCP client is not initialized');if(!toolsEnabled)throw new Error('MCP server does not support tools');}
   return {
-    async close(){if(typeof transport.close==='function')await transport.close();ready=false;},
+    async close(){if(!closed){closed=true;ready=false;lifecycle.abort();closePromise=Promise.resolve().then(()=>transport.close?.());}await closePromise;},
     async initialize(signal){
+      if(closed)throw new Error('MCP client closed');
       if(ready||initializing)throw new Error('MCP client already initialized or initializing');
       initializing=true;
       try{
         const result=await request('initialize',{protocolVersion:VERSION,capabilities:{},clientInfo:{name:'watcher',version:'0.0.2'}},signal);
         if(result.protocolVersion!==VERSION||!object(result.capabilities)||!object(result.serverInfo)||typeof result.serverInfo.name!=='string'||typeof result.serverInfo.version!=='string')throw new Error('Unsupported or invalid MCP initialization');
-        await transport.notify({jsonrpc:'2.0',method:'notifications/initialized'},{signal,protocolVersion:VERSION});
+        const active=effectiveSignal(signal);checkActive(active);
+        await transport.notify({jsonrpc:'2.0',method:'notifications/initialized'},{signal:active,protocolVersion:VERSION});
+        checkActive(active);
         toolsEnabled=object(result.capabilities.tools);ready=true;
       }finally{initializing=false;}
     },
