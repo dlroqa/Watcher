@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=31;
+export const CURRENT_SCHEMA_VERSION=32;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -151,6 +151,16 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS connector_grant_epochs(connector_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(connector_id,user_id));
   CREATE TABLE IF NOT EXISTS connector_operation_grants(connector_id TEXT NOT NULL,user_id TEXT NOT NULL,operation_id TEXT NOT NULL,granted_by TEXT NOT NULL REFERENCES users(id),created_at INTEGER NOT NULL,PRIMARY KEY(connector_id,user_id,operation_id),FOREIGN KEY(connector_id,user_id) REFERENCES connector_grants(connector_id,user_id) ON DELETE CASCADE);
   CREATE TABLE IF NOT EXISTS connector_operation_epochs(connector_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,operation_id TEXT NOT NULL,epoch INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(connector_id,user_id,operation_id));
+  CREATE TABLE IF NOT EXISTS connector_operation_bindings(connector_id TEXT NOT NULL,user_id TEXT NOT NULL,operation_id TEXT NOT NULL,manifest_hash TEXT NOT NULL,PRIMARY KEY(connector_id,user_id,operation_id),FOREIGN KEY(connector_id,user_id,operation_id) REFERENCES connector_operation_grants(connector_id,user_id,operation_id) ON DELETE CASCADE);
+  CREATE TRIGGER IF NOT EXISTS connector_operation_binding_insert AFTER INSERT ON connector_operation_bindings BEGIN
+    INSERT INTO connector_operation_epochs VALUES(NEW.connector_id,NEW.user_id,NEW.operation_id,1) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS connector_operation_binding_update AFTER UPDATE OF manifest_hash ON connector_operation_bindings WHEN OLD.manifest_hash IS NOT NEW.manifest_hash BEGIN
+    INSERT INTO connector_operation_epochs VALUES(NEW.connector_id,NEW.user_id,NEW.operation_id,1) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS connector_operation_binding_delete AFTER DELETE ON connector_operation_bindings BEGIN
+    INSERT INTO connector_operation_epochs VALUES(OLD.connector_id,OLD.user_id,OLD.operation_id,1) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TRIGGER IF NOT EXISTS connector_operation_grant_insert AFTER INSERT ON connector_operation_grants BEGIN
     INSERT INTO connector_operation_epochs VALUES(NEW.connector_id,NEW.user_id,NEW.operation_id,1) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET epoch=epoch+1;
   END;
@@ -286,6 +296,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(29);
   INSERT OR IGNORE INTO schema_migrations VALUES(30);
   INSERT OR IGNORE INTO schema_migrations VALUES(31);
+  INSERT OR IGNORE INTO schema_migrations VALUES(32);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

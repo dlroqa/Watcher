@@ -29,7 +29,7 @@ test('version 1 databases upgrade without losing accounts, sessions, providers o
     for(let i=0;i<2;i++){
       const db=openDatabase(path);
       try{
-        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);
+        assert.equal(db.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);
         assert.equal(db.prepare('SELECT username FROM users WHERE id=?').get('user').username,'user');
         assert.equal(db.prepare('SELECT user_id FROM sessions WHERE token_hash=?').get('session').user_id,'user');
         assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get('user').requests,7);
@@ -64,7 +64,7 @@ test('a failed provider-evidence migration rolls back schema and data',()=>{
       assert.equal(raw.prepare("SELECT value FROM settings WHERE key='marker'").get().value,'preserved');
       raw.exec('DROP TRIGGER fail_migration');
     }finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -76,7 +76,7 @@ test('embedding authorization epoch migration rolls back and can be retried',()=
     assert.throws(()=>openDatabase(path),/epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,16);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='model_security_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -87,7 +87,7 @@ test('MCP grant epoch migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/MCP epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,17);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_grant_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='mcp-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_mcp_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -99,7 +99,7 @@ test('MCP connection epoch migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/connection epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,18);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_connection_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='connection-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_connection_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -111,7 +111,7 @@ test('provider security epoch migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/provider epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,19);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='provider_security_epochs'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='provider-epoch-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_provider_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -123,7 +123,7 @@ test('provider option security triggers migrate atomically',()=>{
     assert.throws(()=>openDatabase(path),/option epoch migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,20);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'provider_security_option_%'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='option-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_option_epoch');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -135,7 +135,7 @@ test('custom discovery path migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/discovery path migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,21);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='provider_discovery_options'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='discovery-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_discovery_path');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -147,7 +147,7 @@ test('MCP approval migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/MCP approval migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,22);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mcp_approvals'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='approval-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_mcp_approvals');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -159,7 +159,7 @@ test('optional provider credential schema marker rolls back and retries',()=>{
     assert.throws(()=>openDatabase(path),/optional credential migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,23);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='credential-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_optional_credential');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -171,7 +171,7 @@ test('approval revocation cleanup migration rolls back and can be retried',()=>{
     assert.throws(()=>openDatabase(path),/approval cleanup migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,24);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_approval_%'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='cleanup-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_approval_cleanup');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_approval_%'").get().n,4);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'mcp_approval_%'").get().n,4);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -183,7 +183,7 @@ test('model access policy migration rolls back and preserves the open default',(
     assert.throws(()=>openDatabase(path),/model access migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,25);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('model_access_grants','model_restrictions')").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='model-access-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_model_access');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare('SELECT count(*) AS n FROM model_restrictions').get().n,0);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM model_restrictions').get().n,0);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -195,7 +195,7 @@ test('provider authentication migration rolls back and preserves existing data',
     assert.throws(()=>openDatabase(path),/authentication migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,26);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='provider_auth_options'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='auth-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_auth');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -207,7 +207,7 @@ test('MCP tool policy migration rolls back and keeps existing connections unrest
     assert.throws(()=>openDatabase(path),/MCP policy migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,27);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('mcp_tool_allowlist','mcp_tool_restrictions')").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='policy-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_mcp_policy');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_tool_restrictions').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_connections').get().n,1);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_tool_restrictions').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_connections').get().n,1);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -219,7 +219,7 @@ test('MCP account tool policy migration rolls back and leaves existing grants un
     assert.throws(()=>openDatabase(path),/MCP user policy migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,28);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('mcp_user_tool_allowlist','mcp_user_tool_restrictions')").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='user-policy-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_mcp_user_policy');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_user_tool_restrictions').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_grants').get().n,1);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_user_tool_restrictions').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM mcp_grants').get().n,1);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -231,7 +231,7 @@ test('model context limit migration rolls back and preserves existing model defa
     assert.throws(()=>openDatabase(path),/model context migration failure/);
     const raw=new DatabaseSync(path);
     try{assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,29);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='model_context_limits'").get().n,0);assert.equal(raw.prepare("SELECT value FROM settings WHERE key='context-marker'").get().value,'preserved');raw.exec('DROP TRIGGER fail_model_context');}finally{raw.close();}
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare('SELECT count(*) AS n FROM model_context_limits').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM models').get().n,1);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM model_context_limits').get().n,0);assert.equal(recovered.prepare('SELECT count(*) AS n FROM models').get().n,1);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -242,6 +242,17 @@ test('operation-grant migration rolls back atomically and preserves existing gra
     const db=openDatabase(path);db.exec("INSERT INTO users VALUES('admin','admin','hash','admin',0); INSERT INTO connector_grants VALUES('fixture','admin','admin',1); DROP TABLE connector_operation_grants; DROP TABLE connector_operation_epochs; DELETE FROM schema_migrations WHERE version>=31; CREATE TRIGGER fail_operation_migration BEFORE INSERT ON schema_migrations WHEN NEW.version=31 BEGIN SELECT RAISE(ABORT,'operation migration failure'); END;");db.close();
     assert.throws(()=>openDatabase(path),/operation migration failure/);
     const raw=new DatabaseSync(path);assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,30);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='connector_operation_grants'").get().n,0);raw.exec('DROP TRIGGER fail_operation_migration');raw.close();
-    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_grants').get().n,1);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_operation_grants').get().n,0);}finally{recovered.close();}
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_grants').get().n,1);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_operation_grants').get().n,0);}finally{recovered.close();}
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('schema 32 leaves old operation grants inactive until an administrator reauthorizes them',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-binding-migrate-')),path=join(dir,'watcher.sqlite');
+  try{
+    const db=openDatabase(path);db.exec("INSERT INTO users VALUES('admin','admin','hash','admin',0); INSERT INTO connector_grants VALUES('fixture','admin','admin',1); INSERT INTO connector_operation_grants VALUES('fixture','admin','lookup','admin',1); DROP TABLE connector_operation_bindings; DELETE FROM schema_migrations WHERE version>=32; CREATE TRIGGER fail_binding_migration BEFORE INSERT ON schema_migrations WHEN NEW.version=32 BEGIN SELECT RAISE(ABORT,'binding migration failure'); END;");db.close();
+    assert.throws(()=>openDatabase(path),/binding migration failure/);
+    const raw=new DatabaseSync(path);assert.equal(raw.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,31);assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name='connector_operation_bindings'").get().n,0);raw.exec('DROP TRIGGER fail_binding_migration');raw.close();
+    const recovered=openDatabase(path);try{assert.equal(recovered.prepare('SELECT max(version) AS v FROM schema_migrations').get().v,32);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_operation_grants').get().n,1);assert.equal(recovered.prepare('SELECT count(*) AS n FROM connector_operation_bindings').get().n,0);}finally{recovered.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });

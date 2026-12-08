@@ -1,5 +1,10 @@
 import {ConnectorRegistry} from '../packages/core/registry.mjs';
 import {sessionUser} from './auth.mjs';
+import {createHash} from 'node:crypto';
+
+// Stable across object key order; array order is part of the declaration.
+function canonical(value){if(Array.isArray(value))return `[${value.map(canonical).join(',')}]`;if(value&&typeof value==='object')return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;return JSON.stringify(value);}
+export function connectorOperationFingerprint(connector,operation){return createHash('sha256').update(canonical([connector.id,connector.version,connector.environment,operation])).digest('hex');}
 
 // No adapter is registered for MCP until its security and execution gates are complete.
 export function createConnectorCatalog(){
@@ -36,7 +41,8 @@ async function executeAuthorized(db,registry,sessionToken,id,operationId,input,s
   const manifest=registry.list().find(item=>item.id===id&&item.environment==='server'&&item.available);
   if(!manifest)throw new Error('Connector unavailable');
   if(operationId!==null&&(manifest.version!==2||!manifest.operations?.some(operation=>operation.id===operationId)))throw new Error('Connector operation unavailable');
-  const getOperationGrant=()=>db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM connector_operation_grants g LEFT JOIN connector_operation_epochs e ON e.connector_id=g.connector_id AND e.user_id=g.user_id AND e.operation_id=g.operation_id WHERE g.connector_id=? AND g.user_id=? AND g.operation_id=?').get(id,actorId,operationId);
+  const fingerprint=operationId===null?null:connectorOperationFingerprint(manifest,manifest.operations.find(operation=>operation.id===operationId));
+  const getOperationGrant=()=>db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM connector_operation_grants g JOIN connector_operation_bindings b ON b.connector_id=g.connector_id AND b.user_id=g.user_id AND b.operation_id=g.operation_id LEFT JOIN connector_operation_epochs e ON e.connector_id=g.connector_id AND e.user_id=g.user_id AND e.operation_id=g.operation_id WHERE g.connector_id=? AND g.user_id=? AND g.operation_id=? AND b.manifest_hash=?').get(id,actorId,operationId,fingerprint);
   const operationGrant=operationId===null?null:getOperationGrant();
   if(operationId!==null&&!operationGrant)throw new Error('Access denied');
   const controller=new AbortController(),cancel=()=>controller.abort();

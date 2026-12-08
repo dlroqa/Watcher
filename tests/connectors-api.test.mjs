@@ -69,6 +69,18 @@ test('operation grants are admin-managed, scoped and invalidate in-flight result
     await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
     assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json().grants[0].id,user.id);
+    const changedRegistry=new ConnectorRegistry();
+    changedRegistry.register({id:'fixture',version:2,environment:'server',operations:[{id:'lookup',description:'Changed operation',effect:'writes',inputSchema:{type:'object'},outputSchema:{type:'object'}}]},{execute:async()=>({})});
+    await assert.rejects(executeAuthorizedConnectorOperation(db,changedRegistry,token,'fixture','lookup',{}),/denied/);
+    const changedApp=buildApp(db,{connectorRegistry:changedRegistry});
+    try{
+      const listing=(await changedApp.inject({method:'GET',url:'/api/admin/connectors/fixture/operations/lookup/grants',headers:adminHeaders})).json();assert.deepEqual(listing.grants,[]);assert.equal(listing.staleGrants[0].id,user.id);
+      assert.equal((await changedApp.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+      await assert.rejects(executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{}),/denied/);
+      assert.deepEqual(await executeAuthorizedConnectorOperation(db,changedRegistry,token,'fixture','lookup',{}),{});
+    }finally{await changedApp.close();}
+    assert.equal((await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}})).statusCode,200);
+
     await assert.rejects(executeAuthorizedConnectorOperation(db,registry,otherToken,'fixture','lookup',{}),/denied/);
     const pending=executeAuthorizedConnectorOperation(db,registry,token,'fixture','lookup',{});await entered;
     await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:false}});await app.inject({method:'PUT',url:operation,headers:adminHeaders,payload:{granted:true}});release();
