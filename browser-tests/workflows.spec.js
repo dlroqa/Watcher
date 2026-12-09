@@ -409,13 +409,14 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Declared implementation revision: fixture-v1')).toBeVisible();
   await page.getByText('Declared operations',{exact:true}).click();
   await page.getByText('Review schemas for lookup',{exact:true}).click();
-  await expect(page.getByLabel('Input schema for browser-fixture lookup')).toContainText('object');
-  await expect(page.getByLabel('Output schema for browser-fixture lookup')).toContainText('object');
+  await expect(page.getByLabel('Input schema for browser-fixture lookup')).toContainText('Input ⟦U+202E⟧schema');
+  await expect(page.getByLabel('Output schema for browser-fixture lookup')).toContainText('Output ⟦U+2066⟧schema');
+  await expect(page.getByText('lookup: Look up a ⟦U+202E⟧fixture (read-only)',{exact:false}).first()).toBeVisible();
   await page.getByText('Manage connector access',{exact:true}).click();
   const connectorGrant=page.getByLabel('Connector browser-fixture access for browseruser');await expect(connectorGrant).toBeEnabled();
   if(await connectorGrant.isChecked()){await connectorGrant.click();await expect(connectorGrant).not.toBeChecked();await expect(connectorGrant).toBeEnabled();}
   await connectorGrant.click();await expect(connectorGrant).toBeChecked();
-  const operationGrant=page.getByLabel('Connector browser-fixture operation lookup access for browseruser');await expect(operationGrant).toBeEnabled();await operationGrant.click();await expect(operationGrant).toBeChecked();
+  const operationGrant=page.getByLabel('Connector browser-fixture operation lookup access for browseruser');await expect(operationGrant.locator('..')).toContainText('Look up a ⟦U+202E⟧fixture');await expect(operationGrant).toBeEnabled();await operationGrant.click();await expect(operationGrant).toBeChecked();
   await expect(connectorGrant).toBeEnabled();await connectorGrant.click();await expect(operationGrant).toHaveCount(0);await expect(connectorGrant).toBeEnabled();
   await connectorGrant.click();await expect(operationGrant).not.toBeChecked();await expect(connectorGrant).toBeEnabled();
   await connectorGrant.click();await expect(connectorGrant).not.toBeChecked();await page.getByText('Manage connector access',{exact:true}).click();
