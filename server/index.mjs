@@ -664,6 +664,21 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return {maxMessages:body.maxMessages,maxJsonChars:body.maxJsonChars,epoch};
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.post('/api/admin/providers/:id/models/:modelId/replacement',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||body.confirm!==true||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Confirmation and current model epoch are required'});
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const model=db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?').get(request.params.modelId,request.params.id);
+      if(!model){db.exec('ROLLBACK');return reply.code(404).send({error:'Model not found'});}
+      if(model.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Model changed; review it and try again'});}
+      db.prepare('INSERT INTO model_security_epochs(model_id,epoch) VALUES(?,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1').run(request.params.modelId);
+      db.prepare('DELETE FROM model_checks WHERE model_id=?').run(request.params.modelId);
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.replacement:${request.params.modelId}`,Date.now());
+      const epoch=db.prepare('SELECT epoch FROM model_security_epochs WHERE model_id=?').get(request.params.modelId).epoch;
+      db.exec('COMMIT');return {epoch};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.get('/api/admin/providers/:id/models/:modelId/access',{preHandler:admin},async(request,reply)=>{
     db.exec('BEGIN');
     try{

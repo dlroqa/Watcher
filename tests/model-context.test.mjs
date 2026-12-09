@@ -58,3 +58,22 @@ test('local UTF-8 request limit rejects oversized multilingual input before acco
     assert.equal(response.statusCode,400);assert.match(response.json().error,/byte limit/);assert.equal(db.prepare('SELECT count(*) AS n FROM usage_daily WHERE user_id=?').get(user.id).n,0);
   }finally{await app.close();}
 });
+
+test('recording a model replacement revokes stale work and previous check evidence',async()=>{
+  let started,release;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>{started();await gate;return Readable.from(['data: {"choices":[{"delta":{"content":"stale response"}}]}\n\ndata: [DONE]\n\n']);}});
+  try{
+    const {ah,uh}=await setup(db),base='/api/admin/providers/provider/models/model',initial=(await app.inject({method:'GET',url:`${base}/context`,headers:ah})).json().epoch;
+    db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model','old-evidence',Date.now());
+    const record=(payload,headers=ah,url=`${base}/replacement`)=>app.inject({method:'POST',url,headers,payload});
+    assert.equal((await record({confirm:true,expectedEpoch:initial},uh)).statusCode,403);
+    assert.equal((await record({confirm:false,expectedEpoch:initial})).statusCode,400);
+    assert.equal((await record({confirm:true,expectedEpoch:initial},ah,'/api/admin/providers/other/models/model/replacement')).statusCode,404);
+    const pending=app.inject({method:'POST',url:'/api/chat/completions',headers:uh,payload:{model:'model',messages:[{role:'user',content:'fixture'}]}});await ready;
+    const saved=await record({confirm:true,expectedEpoch:initial});assert.equal(saved.statusCode,200);assert.ok(saved.json().epoch>initial);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks WHERE model_id=?').get('model').n,0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='model.replacement:model'").get().n,1);
+    assert.equal((await record({confirm:true,expectedEpoch:initial})).statusCode,409);
+    release();const result=await pending;assert.notEqual(result.statusCode,200);assert.doesNotMatch(result.body,/stale response/);
+  }finally{release?.();await app.close();}
+});

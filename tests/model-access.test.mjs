@@ -67,5 +67,8 @@ test('restricted model access applies to local embeddings and cancels stale work
     otherDb.prepare('DELETE FROM model_access_grants WHERE model_id=? AND user_id=?').run('model',user.id);otherDb.prepare('INSERT INTO model_access_grants VALUES(?,?)').run('model',user.id);release();
     assert.notEqual((await pending).statusCode,200);hold=false;
     assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers:uh,payload})).statusCode,409);
+    const fresh=(await app.inject({method:'GET',url:'/api/memory/embedding-models',headers:uh})).json().models[0].epoch;
+    const replacement=await app.inject({method:'POST',url:'/api/admin/providers/local/models/model/replacement',headers:ah,payload:{confirm:true,expectedEpoch:fresh}});assert.equal(replacement.statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers:uh,payload:{...payload,expectedEpoch:fresh}})).statusCode,409);
   }finally{release?.();await app.close();otherDb.close();engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
