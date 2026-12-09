@@ -681,3 +681,15 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Create account'}).click();
   await expect(page.getByText('Account created. You can now sign in.')).toBeVisible();
 });
+
+test('stale conversation creates a local conflict copy without sending another request',async({page,context})=>{
+  test.setTimeout(60000);await login(page,'browseradmin');
+  await page.getByLabel('Message',{exact:true}).fill('Shared conversation');await page.getByRole('button',{name:'Send'}).click();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  const other=await context.newPage();await other.goto('/');await expect(other.getByText('Shared conversation',{exact:true}).first()).toBeVisible();await expect(other.getByRole('button',{name:'Send'})).toBeVisible();
+  await page.getByLabel('Message',{exact:true}).fill('Newer message');await page.getByRole('button',{name:'Send'}).click();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
+  let calls=0;other.on('request',request=>{if(request.method()==='POST'&&request.url().endsWith('/api/chat/completions'))calls++;});
+  await other.getByLabel('Message',{exact:true}).fill('Message from stale tab');await other.getByRole('button',{name:'Send'}).click();
+  await expect(other.getByRole('alert')).toContainText('saved as a separate conflict copy');await expect(other.getByText('Message from stale tab',{exact:true})).toBeVisible();expect(calls).toBe(0);
+  await other.reload();await expect(other.getByText('Message from stale tab',{exact:true})).toBeVisible();await expect(other.getByRole('button',{name:'Shared conversation (conflict copy)'})).toBeVisible();
+  await other.getByRole('button',{name:'Shared conversation',exact:true}).click();await expect(other.getByText('Newer message',{exact:true})).toBeVisible();await other.close();
+});
