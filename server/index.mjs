@@ -208,6 +208,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       enabledProviders:db.prepare('SELECT count(*) AS count FROM providers WHERE enabled=1').get().count,
       enabledModels:db.prepare('SELECT count(*) AS count FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1').get().count,
       providersWithoutEnabledModels:db.prepare('SELECT count(*) AS count FROM providers p WHERE p.enabled=1 AND NOT EXISTS(SELECT 1 FROM models m WHERE m.provider_id=p.id AND m.enabled=1)').get().count,
+      enabledRestrictedModelsWithoutActiveGrants:db.prepare('SELECT count(*) AS count FROM models m JOIN providers p ON p.id=m.provider_id JOIN model_restrictions r ON r.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND NOT EXISTS(SELECT 1 FROM model_access_grants g JOIN users u ON u.id=g.user_id WHERE g.model_id=m.id AND u.suspended=0)').get().count,
+      enabledLocalProvidersWithoutSocket:localTransport?0:db.prepare('SELECT count(*) AS count FROM providers p JOIN local_providers l ON l.provider_id=p.id WHERE p.enabled=1').get().count,
       configuredMcpConnections:db.prepare('SELECT count(*) AS count FROM mcp_connections').get().count,
       usageDay,inferenceRequests:db.prepare('SELECT COALESCE(sum(requests),0) AS count FROM usage_daily WHERE day=?').get(usageDay).count,
       mcpToolCalls:db.prepare('SELECT COALESCE(sum(calls),0) AS count FROM mcp_usage WHERE day=?').get(usageDay).count};

@@ -52,8 +52,22 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     usage.run(admin.id,day,3);usage.run(user.id,day,2);usage.run(user.id,previousDay,99);mcp.run(user.id,day,4);mcp.run(admin.id,previousDay,99);
     const response=await app.inject({method:'GET',url,headers:ah});assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
     const {asOf,...snapshot}=response.json();assert.ok(Date.parse(asOf)>=now&&Date.parse(asOf)<=Date.now());
-    assert.deepEqual(snapshot,{stage:'pre-alpha',schema:34,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:2,enabledModels:1,providersWithoutEnabledModels:1,configuredMcpConnections:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
+    assert.deepEqual(snapshot,{stage:'pre-alpha',schema:34,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:2,enabledModels:1,providersWithoutEnabledModels:1,enabledRestrictedModelsWithoutActiveGrants:0,enabledLocalProvidersWithoutSocket:0,configuredMcpConnections:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
     assert.doesNotMatch(response.body,/fixture\.sock|secret\.example|private\.example|private-name|ciphertext|username/);
+  }finally{await app.close();}
+});
+
+test('operational snapshot identifies inaccessible restricted models and missing local socket',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`},get=()=>app.inject({method:'GET',url:'/api/admin/operations',headers});
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('restricted','local','fixture');db.prepare('INSERT INTO model_restrictions VALUES(?)').run('restricted');
+    let response=(await get()).json();assert.equal(response.enabledRestrictedModelsWithoutActiveGrants,1);assert.equal(response.enabledLocalProvidersWithoutSocket,1);
+    db.prepare('INSERT INTO model_access_grants VALUES(?,?)').run('restricted',user.id);response=(await get()).json();assert.equal(response.enabledRestrictedModelsWithoutActiveGrants,0);
+    db.prepare('UPDATE users SET suspended=1 WHERE id=?').run(user.id);response=(await get()).json();assert.equal(response.enabledRestrictedModelsWithoutActiveGrants,1);
+    db.prepare('UPDATE providers SET enabled=0 WHERE id=?').run('local');response=(await get()).json();assert.equal(response.enabledRestrictedModelsWithoutActiveGrants,0);assert.equal(response.enabledLocalProvidersWithoutSocket,0);
   }finally{await app.close();}
 });
 
