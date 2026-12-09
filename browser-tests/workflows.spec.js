@@ -89,6 +89,10 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Memory deleted.')).toBeVisible();await expect(removable).toHaveCount(0);
 
 
+  await page.getByRole('checkbox',{name:'Compare A private saved fact'}).check();await page.getByRole('checkbox',{name:'Compare A different garden note edited'}).check();
+  await page.getByLabel('Search saved memories').fill('garden');await page.getByText('Compare memories (2/4)').click();
+  const comparison=page.locator('.memory-comparison');await expect(comparison.getByText('A private saved fact',{exact:true})).toBeVisible();await expect(comparison.getByText('A different garden note edited',{exact:true})).toBeVisible();
+  await comparison.getByRole('button',{name:'Remove A private saved fact from comparison'}).click();await expect(comparison.getByText('A private saved fact',{exact:true})).toHaveCount(0);await page.getByText('Compare memories (1/4)').click();await page.getByLabel('Search saved memories').clear();
   await expect(page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'})).toBeChecked();
   await expect(page.getByRole('checkbox',{name:'Include A different garden note edited in semantic index'})).not.toBeChecked();
   await page.getByLabel('Search saved memories').fill('garden');

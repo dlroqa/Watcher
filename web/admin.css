@@ -17,3 +17,5 @@
 .memory-selection{display:inline-flex;align-items:center;gap:6px;margin-right:8px}.quota .memory-selection input{display:inline-block;margin:0}
 
 .usage-table{overflow-x:auto}.usage-table table{border-collapse:collapse;width:100%;text-align:left}.usage-table th,.usage-table td{padding:8px;border-bottom:1px solid #303830}.usage-table th{font-size:13px}
+
+.memory-comparison-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}.memory-comparison-grid article{min-width:0;padding:12px;border:1px solid #455145;border-radius:8px}.memory-comparison-grid .mcp-description{overflow-wrap:anywhere}
