@@ -1,6 +1,6 @@
 # Memory retrieval foundation
 
-The current Recall screen performs keyword search over conversations loaded for the signed-in account on that browser. It does not generate embeddings or automatically send history to an inference provider.
+The current Recall screen performs keyword search over conversations loaded for the signed-in account on that browser. It does not generate embeddings or automatically send history to an inference provider. Excerpts from incomplete assistant responses are labeled in Recall and retain that label when explicitly added to a draft; this does not establish that a completed response is correct.
 
 `packages/core/hybrid-retrieval.mjs` is a provider-independent ranking component for a future memory adapter. Given a caller-selected scope, document text and optional embeddings, it ranks keyword matches and positive cosine similarities separately, then combines their ranks with reciprocal-rank fusion. Keyword matching uses Unicode NFC normalization and locale-independent lowercase, preserving combining marks within words; it does not remove accents or perform stemming. It ignores embeddings from other model identifiers and returns IDs and ranking scores only. Inputs and output counts are bounded; invalid matching vectors and duplicate IDs fail closed. The caller must authenticate the actor and select the scope and documents: the scope string is a filter, not an authorization mechanism.
 
