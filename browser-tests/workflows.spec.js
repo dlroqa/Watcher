@@ -576,12 +576,17 @@ test('administrator creates an account through the interface',async({page},testI
   await changeToolPolicy(['fixture_tool']);await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
 
   await page.getByLabel('Tool arguments').fill('{"wait":true}');
-  page.once('dialog',dialog=>dialog.accept());
-  await page.getByRole('button',{name:'Review and run'}).click();
+  const waitingCall=page.waitForRequest(request=>request.url().endsWith('/call')&&request.method()==='POST');page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Review and run'}).click();await waitingCall;
   await expect(page.getByLabel('Tool arguments')).toBeDisabled();
   await page.getByRole('button',{name:'Stop MCP request'}).click();
   await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');
   await expect(page.getByLabel('Tool arguments')).toBeEnabled();
+  const failedCall=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture network failure'})});await page.route('**/api/mcp-connections/*/call',failedCall);
+  await page.getByLabel('Tool arguments').fill('{}');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
+  await expect(page.getByRole('alert')).toContainText('Fixture network failure');await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');await page.unroute('**/api/mcp-connections/*/call',failedCall);
+  const failedApproval=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture approval failure'})});await page.route('**/api/mcp-connections/*/approvals',failedApproval);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();await expect(page.getByRole('alert')).toHaveText('Fixture approval failure');await page.unroute('**/api/mcp-connections/*/approvals',failedApproval);
   await page.getByLabel('Tool arguments').fill('{"fail":true}');
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByRole('heading',{name:'Tool error'})).toBeVisible();
