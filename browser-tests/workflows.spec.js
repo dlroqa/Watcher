@@ -82,7 +82,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('A different garden note')).toBeVisible();
   const garden=page.locator('.recall-item').filter({hasText:'A different garden note'});
   await garden.getByRole('button',{name:'Edit memory'}).click();await garden.getByLabel('Edit memory text').fill('A different garden note edited');await garden.getByRole('button',{name:'Save changes'}).click();
-  await expect(page.getByText('Memory updated on this device.')).toBeVisible();
+  await expect(page.getByText('Memory updated on this device.')).toBeVisible();await expect(garden.getByText(/Saved on device: .*Edited on device:/)).toBeVisible();
   await page.getByLabel('New memory').fill('A note to remove');await page.getByRole('button',{name:'Save memory'}).click();
   const removable=page.locator('.recall-item').filter({hasText:'A note to remove'});await expect(removable).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await removable.getByRole('button',{name:'Delete memory'}).click();
@@ -91,7 +91,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
 
   await page.getByRole('checkbox',{name:'Compare A private saved fact'}).check();await page.getByRole('checkbox',{name:'Compare A different garden note edited'}).check();
   await page.getByLabel('Search saved memories').fill('garden');await page.getByText('Compare memories (2/4)').click();
-  const comparison=page.locator('.memory-comparison');await expect(comparison.getByText('A private saved fact',{exact:true})).toBeVisible();await expect(comparison.getByText('A different garden note edited',{exact:true})).toBeVisible();
+  const comparison=page.locator('.memory-comparison');await expect(comparison.getByText('A private saved fact',{exact:true})).toBeVisible();await expect(comparison.getByText('A different garden note edited',{exact:true})).toBeVisible();await expect(comparison.getByText(/Edited on device:/)).toBeVisible();
   await page.getByLabel('New memory').fill('Existing unsaved draft');page.once('dialog',dialog=>dialog.dismiss());await comparison.getByRole('button',{name:'Create combined memory draft'}).click();await expect(page.getByLabel('New memory')).toHaveValue('Existing unsaved draft');
   page.once('dialog',dialog=>dialog.accept());await comparison.getByRole('button',{name:'Create combined memory draft'}).click();await expect(page.getByLabel('New memory')).toHaveValue('A private saved fact\n\n---\n\nA different garden note edited');
   await page.getByLabel('New memory').fill('Reviewed combined memory');await page.getByRole('button',{name:'Save memory'}).click();await expect(page.getByText('Memory saved on this device.')).toBeVisible();
