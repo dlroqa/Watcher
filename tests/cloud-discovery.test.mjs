@@ -17,8 +17,14 @@ test('cloud discovery is administrator initiated and scoped to the configured or
     assert.equal((await app.inject({method:'POST',url,headers:uh})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url,headers:ah})).statusCode,503);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
-    const response=await app.inject({method:'POST',url,headers:ah});assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{models:['fixture'],hasMore:true});assert.ok(!response.body.includes('private.invalid'));
+    const response=await app.inject({method:'POST',url,headers:ah});assert.equal(response.statusCode,200);assert.deepEqual({...response.json(),configEpoch:undefined},{models:['fixture'],hasMore:true,nextAfter:'fixture',configEpoch:undefined});assert.ok(Number.isSafeInteger(response.json().configEpoch));assert.ok(!response.body.includes('private.invalid'));
     assert.equal(seen.endpoint,'https://example.com/v1/models');assert.equal(seen.credential,'private-key');assert.ok(!response.body.includes('private-key'));
+    const epoch=response.json().configEpoch;
+    assert.equal((await app.inject({method:'POST',url,headers:uh,payload:{after:'fixture',expectedEpoch:epoch}})).statusCode,403);
+    for(const payload of [{after:'bad\nvalue',expectedEpoch:epoch},{after:'fixture'},{after:'fixture',expectedEpoch:epoch,url:'https://internal.invalid'}])assert.equal((await app.inject({method:'POST',url,headers:ah,payload})).statusCode,400);
+    assert.equal((await app.inject({method:'POST',url,headers:ah,payload:{after:'fixture?/&next=evil',expectedEpoch:epoch}})).statusCode,200);assert.equal(seen.after,'fixture?/&next=evil');
+    await app.inject({method:'PUT',url:`/api/admin/providers/${id}/output-limit`,headers:ah,payload:{parameter:'none'}});
+    assert.equal((await app.inject({method:'POST',url,headers:ah,payload:{after:'fixture',expectedEpoch:epoch}})).statusCode,409);
     assert.equal(db.prepare('SELECT count(*) AS n FROM models WHERE provider_id=?').get(id).n,0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
     assert.equal(modelDiscoveryEndpoint('https://example.com/custom'),null);

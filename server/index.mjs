@@ -777,11 +777,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
-    if(request.body&&(typeof request.body!=='object'||Array.isArray(request.body)||Object.keys(request.body).length))return reply.code(400).send({error:'Invalid discovery request'});
+    const body=request.body??{};
+    if(typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['after','expectedEpoch'].includes(key))||(Object.hasOwn(body,'after')?(!validModelId(body.after)||body.after!==body.after.trim()||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0):Object.hasOwn(body,'expectedEpoch')))return reply.code(400).send({error:'Invalid discovery request'});
     const getProvider=()=>db.prepare("SELECT p.id,p.enabled,p.endpoint,p.credential_ciphertext,l.provider_id IS NOT NULL AS is_local,d.path AS discovery_path,COALESCE(a.mode,'bearer') AS auth_mode,COALESCE(e.epoch,0) AS epoch FROM providers p LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN provider_discovery_options d ON d.provider_id=p.id LEFT JOIN provider_auth_options a ON a.provider_id=p.id LEFT JOIN provider_security_epochs e ON e.provider_id=p.id WHERE p.id=?").get(request.params.id);
     const provider=getProvider();
     if(!provider)return reply.code(404).send({error:'Provider not found'});
     if(!provider.enabled||(provider.is_local&&!localTransport))return reply.code(503).send({error:'Provider is disabled or not configured'});
+    if(body.after!==undefined&&(provider.is_local||provider.epoch!==body.expectedEpoch))return reply.code(provider.is_local?400:409).send({error:provider.is_local?'Local discovery pagination is unavailable':'Provider changed; discover models again'});
     let endpoint,credential;
     if(!provider.is_local){
       try{endpoint=inferenceProvider.discoveryEndpoint(provider.endpoint,provider.discovery_path);}catch{return reply.code(400).send({error:'Provider endpoint is invalid'});}
@@ -797,9 +799,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
-      const page=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal});
+      const page=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal,...(body.after!==undefined?{after:body.after}:{})});
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
-      return page;
+      return {...page,configEpoch:provider.epoch};
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });

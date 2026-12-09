@@ -1,7 +1,7 @@
 import {lookup} from 'node:dns/promises';
 import {isIP,BlockList} from 'node:net';
 import {request as httpsRequest} from 'node:https';
-import {parseModelPage} from './model-discovery.mjs';
+import {parseModelPage,validModelId} from './model-discovery.mjs';
 import {validHeaderCredential} from './header-credential.mjs';
 
 // An intentionally conservative IPv4-only policy; IPv6-only providers are not yet supported.
@@ -25,7 +25,8 @@ function providerAuthorization(credential,authMode){
 }
 
 // Same DNS pinning and TLS rules as chat; no redirect or response-body logging.
-export async function openProviderModels(endpoint,{credential,authMode='bearer',signal,totalTimeoutMs=15000}={},dependencies={}){
+export async function openProviderModels(endpoint,{credential,authMode='bearer',signal,totalTimeoutMs=15000,after}={},dependencies={}){
+  if(after!==undefined&&(!validModelId(after)||after!==after.trim()))throw new Error('Invalid model cursor');
   const controller=new AbortController(),cancel=()=>controller.abort(signal?.reason||new Error('Discovery cancelled'));
   const timer=setTimeout(()=>controller.abort(new Error('Discovery deadline exceeded')),totalTimeoutMs);
   if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
@@ -37,6 +38,8 @@ export async function openProviderModels(endpoint,{credential,authMode='bearer',
       Promise.resolve().then(()=>(dependencies.resolveEndpoint||resolveProvider)(endpoint)).then(value=>{controller.signal.removeEventListener('abort',abort);resolve(value);},error=>{controller.signal.removeEventListener('abort',abort);reject(error);});
     });
     if(controller.signal.aborted)throw controller.signal.reason;
+    // Only this fixed parameter may be added after validating and resolving the base URL.
+    if(after!==undefined)url.searchParams.set('after',after);
     const response=await new Promise((resolve,reject)=>{
       const req=httpsRequest(url,{method:'GET',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers:{accept:'application/json',...providerAuthorization(credential,authMode)},lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
       req.setTimeout(10000,()=>req.destroy(new Error('Discovery timed out')));req.on('error',reject);req.end();

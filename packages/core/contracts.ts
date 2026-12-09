@@ -18,9 +18,9 @@ export type CapabilityStatus = 'declared' | 'verified' | 'unsupported';
 export interface ProviderCapabilities { streaming: CapabilityStatus; modelDiscovery: CapabilityStatus; healthCheck: CapabilityStatus; }
 export type ProviderAuthMode = 'bearer' | 'api-key' | 'x-api-key';
 export interface ProviderStreamRequest { endpoint?: string; credential?: string; authMode?: ProviderAuthMode; model: string; messages: readonly Message[]; outputLimitParameter: 'max_tokens' | 'max_completion_tokens' | 'none'; maxOutputTokens: number; signal: AbortSignal; }
-export interface ProviderDiscoveryRequest { endpoint?: string; credential?: string; authMode?: ProviderAuthMode; discoveryPath?: string | null; signal: AbortSignal; }
+export interface ProviderDiscoveryRequest { endpoint?: string; credential?: string; authMode?: ProviderAuthMode; discoveryPath?: string | null; after?: string; signal: AbortSignal; }
 // The trusted gateway owns registration, health-check policy, quotas and audit;
 // adapters validate protocol configuration and use their approved transport.
-export interface ProviderModelPage { readonly models: readonly string[]; readonly hasMore: boolean | null; }
+export interface ProviderModelPage { readonly models: readonly string[]; readonly hasMore: boolean | null; readonly nextAfter: string | null; }
 export interface InferenceProvider<Stream,Configuration> { readonly type: string; readonly capabilities: Readonly<ProviderCapabilities>; validateConfiguration(configuration: Configuration): unknown; discover(request: ProviderDiscoveryRequest): Promise<ProviderModelPage>; stream(request: ProviderStreamRequest): Promise<Stream>; check(request: ProviderStreamRequest): Promise<void>; }
 export interface MemoryAdapter { recall(query: string, scope: string, tokenBudget: number, signal: AbortSignal): Promise<readonly string[]>; }

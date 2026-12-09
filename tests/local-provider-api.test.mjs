@@ -32,6 +32,7 @@ test('administrator registers an operator-bound local provider without credentia
     assert.equal((await app.inject(chat)).statusCode,404);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
     const discovery=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah});assert.equal(discovery.statusCode,200);assert.deepEqual(discovery.json().models,['fixture','other']);
+    assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah,payload:{after:'fixture',expectedEpoch:discovery.json().configEpoch}})).statusCode,400);
     const result=await app.inject(chat);assert.equal(result.statusCode,200);assert.match(result.body,/local/);
     assert.equal(seen.url,'/v1/chat/completions');assert.equal(seen.authorization,undefined);assert.equal(seen.body.model,'fixture');
     assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);

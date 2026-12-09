@@ -9,7 +9,7 @@ export function parseModelPage(text){
   if(!result||!Array.isArray(result.data)||result.data.length>1000||(result.has_more!==undefined&&typeof result.has_more!=='boolean'))throw new ProviderError('invalid_response');
   const names=new Set();
   for(const item of result.data){if(!item||!validModelId(item.id)||item.id!==item.id.trim())throw new ProviderError('invalid_response');names.add(item.id);}
-  return {models:[...names],hasMore:result.has_more??null};
+  return {models:[...names],hasMore:result.has_more??null,nextAfter:result.has_more===true&&result.data.length?result.data.at(-1).id:null};
 }
 export function parseModelList(text){return parseModelPage(text).models;}
 

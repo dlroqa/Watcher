@@ -80,12 +80,15 @@ test('model discovery pins TLS, limits responses and never follows redirects',as
       if(req.url==='/redirect'){res.writeHead(302,{location:'/target'});res.end();return;}
       if(req.url==='/target'){redirects++;res.end();return;}
       if(req.url==='/large'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[],padding:'x'.repeat(262145)}));return;}
-      seen={method:req.method,authorization:req.headers.authorization,servername:req.socket.servername};credentialHeaders={api:req.headers['api-key'],x:req.headers['x-api-key']};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}],has_more:true,next:'https://private.invalid/secret'}));
+      seen={method:req.method,authorization:req.headers.authorization,servername:req.socket.servername,url:req.url};credentialHeaders={api:req.headers['api-key'],x:req.headers['x-api-key']};res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}],has_more:true,next:'https://private.invalid/secret'}));
     });
     server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port,deps={ca,resolveEndpoint:async endpoint=>({url:new URL(endpoint),address:'127.0.0.1'})};
-    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key'},deps),{models:['fixture'],hasMore:true});
-    assert.deepEqual(seen,{method:'GET',authorization:'Bearer fixture-key',servername:'provider.test'});
-    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{},deps),{models:['fixture'],hasMore:true});assert.equal(seen.authorization,undefined);
+    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key'},deps),{models:['fixture'],hasMore:true,nextAfter:'fixture'});
+    assert.deepEqual(seen,{method:'GET',authorization:'Bearer fixture-key',servername:'provider.test',url:'/v1/models'});
+    assert.deepEqual(await openProviderModels(`https://provider.test:${port}/v1/models`,{},deps),{models:['fixture'],hasMore:true,nextAfter:'fixture'});assert.equal(seen.authorization,undefined);
+    await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',after:'model?/&next=evil'},deps);
+    assert.equal(seen.url,'/v1/models?after=model%3F%2F%26next%3Devil');assert.equal(seen.authorization,'Bearer fixture-key');
+    await assert.rejects(openProviderModels(`https://provider.test:${port}/v1/models`,{after:'bad\nvalue'},deps),/cursor/);
     for(const mode of ['api-key','x-api-key']){
       await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',authMode:mode},deps);
       assert.equal(seen.authorization,undefined);assert.deepEqual(credentialHeaders,{api:mode==='api-key'?'fixture-key':undefined,x:mode==='x-api-key'?'fixture-key':undefined});

@@ -26,13 +26,13 @@ test('provider adapters validate configuration and keep local credentials isolat
   assert.deepEqual(cloud.validateConfiguration({name:' Cloud ',endpoint:'https://example.com/v1/chat/completions'}),{name:'Cloud',endpoint:'https://example.com/v1/chat/completions'});
   assert.throws(()=>cloud.validateConfiguration({name:'Cloud',endpoint:'http://127.0.0.1'}));
   const signal=new AbortController().signal;
-  assert.deepEqual(await cloud.discover({endpoint:'https://example.com/v1/chat/completions',credential:'cloud-secret',authMode:'x-api-key',signal}),{models:['cloud-model'],hasMore:null});
+  assert.deepEqual(await cloud.discover({endpoint:'https://example.com/v1/chat/completions',credential:'cloud-secret',authMode:'x-api-key',signal}),{models:['cloud-model'],hasMore:null,nextAfter:null});
   assert.equal(cloudSeen.endpoint,'https://example.com/v1/models');assert.equal(cloudSeen.credential,'cloud-secret');assert.equal(cloudSeen.authMode,'x-api-key');
   const transport=async options=>{localSeen=options;return 'stream';};transport.discover=async()=>['local-model'];
   const local=createLocalProvider(transport);
   assert.deepEqual(local.validateConfiguration({type:'local-socket',name:' Local '}),{name:'Local'});
   assert.throws(()=>local.validateConfiguration({type:'local-socket',name:'Local',endpoint:'http://127.0.0.1'}));
-  assert.deepEqual(await local.discover({signal,credential:'must-not-leak'}),{models:['local-model'],hasMore:null});
+  assert.deepEqual(await local.discover({signal,credential:'must-not-leak'}),{models:['local-model'],hasMore:null,nextAfter:null});
   assert.equal(await local.stream({endpoint:'https://example.com',credential:'must-not-leak',authMode:'api-key',model:'m',messages:[],outputLimitParameter:'max_tokens',maxOutputTokens:16,signal}),'stream');
   assert.equal(localSeen.credential,undefined);assert.equal(localSeen.authMode,undefined);assert.equal(localSeen.endpoint,undefined);assert.equal(localSeen.body.model,'m');
 });
@@ -78,8 +78,8 @@ test('discovery accepts provider-specific IDs and rejects control characters',()
 
 
 test('model pages retain only a valid pagination signal and never follow provider cursors',()=>{
-  assert.deepEqual(parseModelPage(JSON.stringify({data:[{id:'first'}],has_more:true,next:'https://private.invalid/secret'})),{models:['first'],hasMore:true});
-  assert.deepEqual(parseModelPage(JSON.stringify({data:[],has_more:false})),{models:[],hasMore:false});
-  assert.deepEqual(parseModelPage(JSON.stringify({data:[]})),{models:[],hasMore:null});
+  assert.deepEqual(parseModelPage(JSON.stringify({data:[{id:'first'}],has_more:true,next:'https://private.invalid/secret'})),{models:['first'],hasMore:true,nextAfter:'first'});
+  assert.deepEqual(parseModelPage(JSON.stringify({data:[],has_more:false})),{models:[],hasMore:false,nextAfter:null});
+  assert.deepEqual(parseModelPage(JSON.stringify({data:[]})),{models:[],hasMore:null,nextAfter:null});
   for(const value of [null,'true',1,{},[]])assert.throws(()=>parseModelPage(JSON.stringify({data:[],has_more:value})),error=>error.code==='invalid_response');
 });
