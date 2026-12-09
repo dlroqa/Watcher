@@ -654,8 +654,14 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
-    if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
-    return {models:modelMetadata(db.prepare('SELECT m.id,m.model_id,m.enabled,r.revision AS declaredRevision FROM models m LEFT JOIN model_revisions r ON r.model_id=m.id WHERE m.provider_id=? ORDER BY m.model_id').all(request.params.id))};
+    db.exec('BEGIN');
+    try{
+      const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+      if(!user||user.id!==request.adminUser.id||user.role!=='admin'){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator access changed'});}
+      if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)){db.exec('ROLLBACK');return reply.code(404).send({error:'Provider not found'});}
+      const models=modelMetadata(db.prepare('SELECT m.id,m.model_id,m.enabled,r.revision AS declaredRevision FROM models m LEFT JOIN model_revisions r ON r.model_id=m.id WHERE m.provider_id=? ORDER BY m.model_id').all(request.params.id));
+      db.exec('COMMIT');return {models};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/providers/:id/models/:modelId/context',{preHandler:admin},async(request,reply)=>{
     const model=db.prepare(`SELECT COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars,COALESCE(e.epoch,0) AS epoch FROM models m LEFT JOIN model_context_limits c ON c.model_id=m.id LEFT JOIN model_security_epochs e ON e.model_id=m.id WHERE m.id=? AND m.provider_id=?`).get(request.params.modelId,request.params.id);
@@ -856,10 +862,14 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/models',async(request,reply)=>{
-    const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
-    if(!user)return reply.code(401).send({error:'Authentication required'});
-    const rows=db.prepare(`SELECT m.id,m.model_id,p.name AS provider,r.revision AS declaredRevision,l.provider_id IS NOT NULL AS isLocal,COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN model_revisions r ON r.model_id=m.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id);
-    return {models:modelMetadata(rows.map(({isLocal,...row})=>({...row,maxJsonBytes:isLocal?maxLocalMessagesBytes(row.model_id):null})))};
+    db.exec('BEGIN');
+    try{
+      const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);
+      if(!user){db.exec('ROLLBACK');return reply.code(401).send({error:'Authentication required'});}
+      const rows=db.prepare(`SELECT m.id,m.model_id,p.name AS provider,r.revision AS declaredRevision,l.provider_id IS NOT NULL AS isLocal,COALESCE(c.max_messages,50) AS maxMessages,COALESCE(c.max_json_chars,100000) AS maxJsonChars FROM models m JOIN providers p ON p.id=m.provider_id LEFT JOIN model_revisions r ON r.model_id=m.id LEFT JOIN local_providers l ON l.provider_id=p.id LEFT JOIN model_context_limits c ON c.model_id=m.id WHERE m.enabled=1 AND p.enabled=1 AND (l.provider_id IS NULL OR ?=1) AND ${modelAccessSql} ORDER BY p.name,m.model_id`).all(Number(!!localProvider),user.id);
+      const models=modelMetadata(rows.map(({isLocal,...row})=>({...row,maxJsonBytes:isLocal?maxLocalMessagesBytes(row.model_id):null})));
+      db.exec('COMMIT');return {models};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/usage',async(request,reply)=>{
     const user=sessionUser(db,cookies(request.headers.cookie)[sessionCookie]);

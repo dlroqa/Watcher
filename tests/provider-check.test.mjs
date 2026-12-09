@@ -174,3 +174,29 @@ test('large authorized model listings retain scoped declarations and current che
     assert.equal(adminModels.length,1101);assert.deepEqual(adminModels.find(model=>model.id==='model-1100').capabilities,{declared:['vision'],verified:['streaming_chat'],checkedAt:125});
   }finally{await app.close();}
 });
+
+test('model lists use one database snapshot when capabilities change concurrently',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-model-list-snapshot-')),path=join(dir,'db.sqlite');
+  const db=openDatabase(path),other=openDatabase(path),app=buildApp(db);const originalPrepare=db.prepare.bind(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'});
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model','chat');
+    for(const [url,actor] of [['/api/models',user.id],['/api/admin/providers/provider/models',admin.id]]){
+      other.exec("DELETE FROM model_capabilities WHERE model_id='model'; INSERT INTO model_capabilities VALUES('model','chat');");
+      let changed=false;
+      db.prepare=function(sql){
+        if(!changed&&sql.includes('FROM json_each(?) selected JOIN model_capabilities')){
+          changed=true;other.exec("BEGIN IMMEDIATE; DELETE FROM model_capabilities WHERE model_id='model'; INSERT INTO model_capabilities VALUES('model','vision'); COMMIT;");
+        }
+        return originalPrepare(sql);
+      };
+      const initial=await app.inject({method:'GET',url,headers:headers(actor)});assert.equal(initial.statusCode,200);assert.equal(changed,true);
+      assert.deepEqual(initial.json().models[0].capabilities.declared,['chat']);
+      db.prepare=originalPrepare;
+      const next=await app.inject({method:'GET',url,headers:headers(actor)});assert.equal(next.statusCode,200);assert.deepEqual(next.json().models[0].capabilities.declared,['vision']);
+    }
+  }finally{db.prepare=originalPrepare;await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
+});
