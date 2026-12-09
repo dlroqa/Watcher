@@ -151,3 +151,26 @@ test('restored provider configuration and administrator roles cannot authorize o
     }
   }finally{release?.();await app.close();other.close();rmSync(dir,{recursive:true,force:true});if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
+
+test('large authorized model listings retain scoped declarations and current check evidence',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id),endpoint='https://example.com/v1/chat/completions',credential='private-fixture-ciphertext';
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture',endpoint,credential);
+    const insert=db.prepare('INSERT INTO models VALUES(?,?,?,1)');
+    db.exec('BEGIN');for(let i=0;i<1101;i++)insert.run(`model-${i}`,'provider',`name-${i}`);db.exec('COMMIT');
+    db.prepare('INSERT INTO model_restrictions VALUES(?)').run('model-1100');
+    db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-0','chat');
+    db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-1100','vision');
+    const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
+    const fingerprint=model=>createHash('sha256').update(JSON.stringify(['chat-stream-v8','provider',model,endpoint,credential,0,'max_tokens','',epoch,64,0])).digest('hex');
+    const check=db.prepare('INSERT INTO model_checks VALUES(?,?,?)');check.run('model-0',fingerprint('name-0'),123);check.run('model-1','stale',124);check.run('model-1100',fingerprint('name-1100'),125);
+    const response=await app.inject({method:'GET',url:'/api/models',headers:uh});assert.equal(response.statusCode,200);assert.doesNotMatch(response.body,/private-fixture-ciphertext/);
+    const models=response.json().models;assert.equal(models.length,1100);assert.equal(models.some(model=>model.id==='model-1100'),false);
+    assert.deepEqual(models.find(model=>model.id==='model-0').capabilities,{declared:['chat'],verified:['streaming_chat'],checkedAt:123});
+    assert.deepEqual(models.find(model=>model.id==='model-1').capabilities,{declared:[],verified:[],checkedAt:null});
+    const adminModels=(await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers:ah})).json().models;
+    assert.equal(adminModels.length,1101);assert.deepEqual(adminModels.find(model=>model.id==='model-1100').capabilities,{declared:['vision'],verified:['streaming_chat'],checkedAt:125});
+  }finally{await app.close();}
+});
