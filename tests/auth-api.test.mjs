@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openDatabase} from '../server/database.mjs';
-import {createUser} from '../server/auth.mjs';
+import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {scryptSync} from 'node:crypto';
 
@@ -44,6 +44,30 @@ test('legacy scrypt account upgrades only after successful authentication',async
     assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id).password_hash.startsWith('$argon2id$'));
     assert.equal((await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username:'legacy',password:'legacy-password-long'}})).statusCode,200);
   } finally {await app.close();}
+});
+
+test('account creation rejects malformed Unicode passwords without creating a user',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','valid-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},password='invalid-pass-\ud800';
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/users',headers,payload:{username:'new-user',password}})).statusCode,400);
+    assert.equal((await app.inject({method:'POST',url:'/api/auth/register',headers,payload:{username:'new-user',password,token:'0'.repeat(64)}})).statusCode,400);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM users').get().n,1);
+  }finally{await app.close();}
+});
+
+test('legacy passwords outside new-password rules can sign in and be changed',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db),headers={'x-watcher-request':'1'};
+  try{
+    for(const [username,password] of [['old-short','short'],['old-unicode','legacy-pass-\ud800']]){
+      const user=await createUser(db,username,'temporary-password-long');const salt=Buffer.alloc(16,7),key=scryptSync(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}),legacy=`scrypt:${salt.toString('hex')}:${key.toString('hex')}`;
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(legacy,user.id);
+      const login=await app.inject({method:'POST',url:'/api/auth/login',headers,payload:{username,password}});assert.equal(login.statusCode,200);assert.equal(db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id).password_hash,legacy);
+      const cookie=login.headers['set-cookie'].split(';')[0];
+      assert.equal((await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:password,newPassword:'replacement-\ud800'}})).statusCode,400);
+      assert.equal((await app.inject({method:'POST',url:'/api/auth/password',headers:{...headers,cookie},payload:{currentPassword:password,newPassword:'replacement-password-long'}})).statusCode,204);
+    }
+  }finally{await app.close();}
 });
 
 test('login throttling and password change revoke all sessions',async()=>{

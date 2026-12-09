@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import {openDatabase} from './database.mjs';
-import {hashPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
+import {hashPassword, validNewPassword, issueSession, revokeSession, sessionUser, verifyPassword} from './auth.mjs';
 import {encryptCredential,decryptCredential} from './secrets.mjs';
 import {openProviderStream,openProviderModels} from './outbound.mjs';
 import {createOpenAIProvider,createLocalProvider,formatChatRequest,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
@@ -110,7 +110,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const user=db.prepare('SELECT u.id,u.username,u.password_hash,u.role,u.suspended,COALESCE(e.epoch,0) AS auth_epoch FROM users u LEFT JOIN auth_epochs e ON e.user_id=u.id WHERE u.username=?').get(username.toLowerCase());
     const valid=await passwordVerifier(password,user?.password_hash||await dummyHash);
     if(!user||user.suspended||!valid)return reply.code(401).send({error:'Invalid credentials'});
-    const upgraded=user.password_hash.startsWith('scrypt:')?await passwordHasher(password):null;
+    const upgraded=user.password_hash.startsWith('scrypt:')&&validNewPassword(password)?await passwordHasher(password):null;
     let token,current;
     db.exec('BEGIN IMMEDIATE');
     try{
@@ -128,7 +128,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const retry=consumeAuthAttempt(db,'register',request.ip);
     if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {token,username,password}=request.body||{};
-    if(typeof token!=='string'||! /^[a-f0-9]{64}$/.test(token)||typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256) return reply.code(400).send({error:'Invalid registration'});
+    if(typeof token!=='string'||! /^[a-f0-9]{64}$/.test(token)||typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||!validNewPassword(password)) return reply.code(400).send({error:'Invalid registration'});
     const tokenHash=createHash('sha256').update(token).digest('hex');
     if(!db.prepare('SELECT id FROM invitations WHERE token_hash=? AND used_at IS NULL AND expires_at>? AND id NOT IN (SELECT invitation_id FROM invitation_revocations)').get(tokenHash,Date.now())) return reply.code(400).send({error:'Invitation is invalid or expired'});
     const hash=await hashPassword(password),id=randomUUID(),now=Date.now();
@@ -176,7 +176,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const retry=consumeAuthAttempt(db,'password',user.id);
     if(retry) return reply.header('retry-after',String(retry)).code(429).send({error:'Too many attempts'});
     const {currentPassword,newPassword}=request.body||{};
-    if(typeof currentPassword!=='string'||typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256) return reply.code(400).send({error:'Invalid password'});
+    if(typeof currentPassword!=='string'||!validNewPassword(newPassword)) return reply.code(400).send({error:'Invalid password'});
     const stored=db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
     if(!await passwordVerifier(currentPassword,stored.password_hash)) return reply.code(401).send({error:'Invalid credentials'});
     const hash=await passwordHasher(newPassword);
@@ -1006,7 +1006,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/users',{preHandler:admin},async(request,reply)=>{
     const {username,password,role='user'}=request.body||{};
-    if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||typeof password!=='string'||password.length<12||password.length>256||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
+    if(typeof username!=='string'||! /^[a-zA-Z0-9_.-]{3,64}$/.test(username)||!validNewPassword(password)||!['user','admin'].includes(role)) return reply.code(400).send({error:'Invalid account'});
     const user={id:randomUUID(),username:username.toLowerCase(),role},hash=await passwordHasher(password);
     db.exec('BEGIN IMMEDIATE');
     try {

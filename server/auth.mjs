@@ -2,8 +2,9 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual, createHash, randomUUI
 import { promisify } from 'node:util';
 import argon2 from 'argon2';
 const scrypt=promisify(scryptCb);
+export function validNewPassword(password){return typeof password==='string'&&password.length>=12&&password.length<=256&&password.isWellFormed();}
 export async function hashPassword(password){
- if(typeof password!=='string'||password.length<12||password.length>256) throw new Error('Password must be 12–256 characters');
+ if(!validNewPassword(password)) throw new Error('Password must be valid Unicode and 12–256 UTF-16 code units');
  return argon2.hash(password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
 }
 export async function verifyPassword(password,stored){
