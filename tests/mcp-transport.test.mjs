@@ -29,6 +29,8 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
       }
       if(req.url==='/sse-server-request'){res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: {"jsonrpc":"2.0","id":99,"method":"unexpected"}\n\n');return;}
       if(req.url==='/sse-invalid-utf8'){res.writeHead(200,{'content-type':'text/event-stream'});res.end(Buffer.from([0x64,0x61,0x74,0x61,0x3a,0x20,0xff,0x0a,0x0a]));return;}
+      if(req.url==='/bad-initialize'){res.writeHead(200,{'content-type':'application/json','mcp-session-id':'bad-body-session'});res.end('{');return;}
+      if(req.url==='/stalled-initialize'){res.writeHead(200,{'content-type':'application/json','mcp-session-id':'stalled-session'});res.flushHeaders();return;}
       if(req.url==='/slow'){return;}
       if(message.method==='notifications/initialized'){res.writeHead(202);res.end();return;}
       if(message.method==='initialize'){
@@ -49,6 +51,12 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
     await client.close();assert.deepEqual(closed,{session:'test-session',version:'2025-11-25',authorization:'Bearer fixture-secret'});
     const old=createMcpClient(createMcpTransport(`https://mcp.test:${port}/old`,{credential:'fixture-secret'},deps));await old.initialize();await old.listTools();
     assert.equal(seen.at(-1).headers['mcp-protocol-version'],'2025-06-18');await old.close();assert.deepEqual(closed,{session:'test-session',version:'2025-06-18',authorization:'Bearer fixture-secret'});
+    const bad=createMcpClient(createMcpTransport(`https://mcp.test:${port}/bad-initialize`,{credential:'fixture-secret'},deps));
+    await assert.rejects(bad.initialize(),/Invalid MCP JSON/);await bad.close();
+    assert.deepEqual(closed,{session:'bad-body-session',version:undefined,authorization:'Bearer fixture-secret'});
+    const stalled=createMcpClient(createMcpTransport(`https://mcp.test:${port}/stalled-initialize`,{credential:'fixture-secret',timeoutMs:250},deps));
+    await assert.rejects(stalled.initialize(),/abort|deadline/i);await stalled.close();
+    assert.deepEqual(closed,{session:'stalled-session',version:undefined,authorization:'Bearer fixture-secret'});
     const message={jsonrpc:'2.0',id:1,method:'initialize'};
     for(const ending of ['lf-cr','crlf-cr','cr-crlf','lf-crlf','cr-cr']){
       const result=await createMcpTransport(`https://mcp.test:${port}/mixed-${ending}`,{},deps).request(message);

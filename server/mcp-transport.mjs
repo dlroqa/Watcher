@@ -29,7 +29,16 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       if(session)headers['mcp-session-id']=session;
       if(protocolVersion)headers['mcp-protocol-version']=protocolVersion;
       const response=await new Promise((resolve,reject)=>{
-        const req=httpsRequest(url,{method:terminate?'DELETE':'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},resolve);
+        const req=httpsRequest(url,{method:terminate?'DELETE':'POST',agent:false,rejectUnauthorized:true,family:4,autoSelectFamily:false,...(dependencies.ca?{ca:dependencies.ca}:{}),headers,lookup:(_host,options,callback)=>options.all?callback(null,[{address,family:4}]):callback(null,address,4),signal:controller.signal},response=>{
+          // Save a valid session as soon as its successful initialization headers
+          // arrive, so close can attempt cleanup even if the body never succeeds.
+          if(!closed&&!controller.signal.aborted&&message?.method==='initialize'&&response.statusCode>=200&&response.statusCode<300&&response.headers['mcp-session-id']!==undefined){
+            const id=response.headers['mcp-session-id'];
+            if(typeof id!=='string'||id.length>1024||!/^[\x21-\x7e]+$/.test(id)){response.destroy();reject(new Error('Invalid MCP session'));return;}
+            session=id;
+          }
+          resolve(response);
+        });
         req.on('error',reject);req.end(terminate?undefined:body);
       });
       if(terminate){response.destroy();if((response.statusCode>=200&&response.statusCode<300)||response.statusCode===404||response.statusCode===405)return;throw new Error(`MCP server returned HTTP ${response.statusCode}`);}
@@ -62,11 +71,6 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
       else if(!result){text+=decoder.decode();parseEvents(true);}
       if(controller.signal.aborted)throw controller.signal.reason;
       if(!result)throw new Error('MCP response ended before result');
-      if(message.method==='initialize'&&response.headers['mcp-session-id']!==undefined){
-        const id=response.headers['mcp-session-id'];
-        if(typeof id!=='string'||id.length>1024||!/^[\x21-\x7e]+$/.test(id))throw new Error('Invalid MCP session');
-        session=id;
-      }
       return result;
     }finally{clearTimeout(timer);activeSignal?.removeEventListener('abort',cancel);}
   }
