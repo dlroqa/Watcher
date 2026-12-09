@@ -42,6 +42,23 @@ test('timeout signals adapter and does not release a still-running slot',async()
 });
 
 
+test('cancelled connector work does not serialize a late adapter result',async()=>{
+ const r=new ConnectorRegistry({maxConcurrent:1});let release,started,serialized=0;
+ const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+ r.register(manifest,{execute:async()=>{started();await gate;return {toJSON(){serialized++;return {value:'stale'};}};}});
+ r.register({id:'other',version:1,environment:'browser'},{execute:async()=>42});
+ const controller=new AbortController(),context={actorId:'a',environment:'browser',grants:['test','other']};
+ const pending=r.execute('test',{}, {...context,signal:controller.signal});await ready;controller.abort();
+ await assert.rejects(pending,/cancelled or timed out/);await assert.rejects(r.execute('other',{},context),/concurrency limit/);
+ release();await new Promise(resolve=>setImmediate(resolve));assert.equal(serialized,0);assert.equal(await r.execute('other',{},context),42);
+});
+
+test('cancellation while serializing output discards the result',async()=>{
+ const r=new ConnectorRegistry(),controller=new AbortController();
+ r.register(manifest,{execute:async()=>({toJSON(){controller.abort();return {value:'stale'};}})});
+ await assert.rejects(r.execute('test',{}, {actorId:'a',environment:'browser',grants:['test'],signal:controller.signal}),/cancelled or timed out/);
+});
+
 test('retiring a connector cancels active work and keeps its slot until it settles',async()=>{
  const r=new ConnectorRegistry({maxConcurrent:1,timeoutMs:5000});let release,started,signal;
  const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});

@@ -98,7 +98,10 @@ export class ConnectorRegistry {
     let onAbort;
     const stopped=new Promise((_,reject)=>{onAbort=()=>reject(new Error('Connector cancelled or timed out'));controller.signal.addEventListener('abort',onAbort,{once:true});});
     const task=Promise.resolve().then(()=>{if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');return entry.adapter.execute(safeInput,{...safeContext,signal:controller.signal});}).then(output=>{
+      // A cooperative adapter may settle after cancellation; its result is stale.
+      if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');
       const safeOutput=snapshot(output,this.#limits.maxOutputBytes,'output');
+      if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');
       if(validators&&!validators.output(safeOutput))throw new Error('Invalid connector operation output');
       return safeOutput;
     });

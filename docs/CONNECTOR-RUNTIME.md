@@ -39,3 +39,5 @@ The MCP screen displays the current account’s counted tool-call attempts and d
 The manual MCP screen keeps the arguments editor disabled during a pending discovery or call and shows the reviewed arguments alongside a completed result. Changing the arguments or selecting another tool clears that result and its argument display. This is a browser aid for review, not proof of what the remote service did; a stopped or failed call can still have side effects.
 
 MCP discovery rejects tool descriptions that are present but not strings instead of displaying them as absent. An omitted description remains allowed. Errors returned to users do not include the malformed remote metadata.
+
+If a cooperative adapter settles after cancellation, timeout or retirement, the registry discards its result before serializing or validating it. Cancellation during serialization also discards the result. An adapter that ignores cancellation can continue running and retains its concurrency slot until it settles; these checks do not provide process isolation.
