@@ -405,7 +405,7 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Local socket: configured · Local embeddings: enabled by operator')).toBeVisible();
   await expect(page.getByText(/Snapshot captured: .* UTC/)).toBeVisible();
   await expect(page.getByText(/Enabled registered models on enabled providers: .* Enabled providers without enabled models: .* Configured MCP connections:/)).toBeVisible();
-  await expect(page.getByText('These counts do not check model availability, account access, or MCP connectivity.')).toBeVisible();
+  await expect(page.getByText('These configuration counts do not check model availability, connectivity, or whether a particular account can use a model.')).toBeVisible();
   await expect(page.getByText(/Counted attempts on .* UTC: .* inference · .* MCP tool calls/)).toBeVisible();
   await expect(page.getByText(/Restricted enabled models without active account grants: .*Enabled local providers without a configured socket on this instance:/)).toBeVisible();
   await expect(page.getByText(/Totals include failed attempts that reached accounting/)).toBeVisible();
