@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=32;
+export const CURRENT_SCHEMA_VERSION=33;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -140,6 +140,19 @@ export function openDatabase(path) {
     INSERT INTO model_security_epochs(model_id,epoch) SELECT id,1 FROM models WHERE provider_id=OLD.provider_id ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
   END;
   CREATE TABLE IF NOT EXISTS model_checks(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,config_hash TEXT NOT NULL,checked_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS model_revisions(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,revision TEXT NOT NULL CHECK(length(revision) BETWEEN 1 AND 128));
+  CREATE TRIGGER IF NOT EXISTS model_revision_insert AFTER INSERT ON model_revisions BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM model_checks WHERE model_id=NEW.model_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_revision_update AFTER UPDATE OF revision ON model_revisions WHEN OLD.revision IS NOT NEW.revision BEGIN
+    INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM model_checks WHERE model_id=NEW.model_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS model_revision_delete AFTER DELETE ON model_revisions BEGIN
+    INSERT INTO model_security_epochs VALUES(OLD.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
+    DELETE FROM model_checks WHERE model_id=OLD.model_id;
+  END;
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS user_quotas(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, daily_request_limit INTEGER NOT NULL CHECK(daily_request_limit BETWEEN 1 AND 10000));
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -297,6 +310,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(30);
   INSERT OR IGNORE INTO schema_migrations VALUES(31);
   INSERT OR IGNORE INTO schema_migrations VALUES(32);
+  INSERT OR IGNORE INTO schema_migrations VALUES(33);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

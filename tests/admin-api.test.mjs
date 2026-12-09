@@ -45,7 +45,7 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     const usage=db.prepare('INSERT INTO usage_daily VALUES(?,?,?)'),mcp=db.prepare('INSERT INTO mcp_usage VALUES(?,?,?)');
     usage.run(admin.id,day,3);usage.run(user.id,day,2);usage.run(user.id,previousDay,99);mcp.run(user.id,day,4);mcp.run(admin.id,previousDay,99);
     const response=await app.inject({method:'GET',url,headers:ah});assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
-    assert.deepEqual(response.json(),{stage:'pre-alpha',schema:32,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
+    assert.deepEqual(response.json(),{stage:'pre-alpha',schema:33,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
     assert.doesNotMatch(response.body,/fixture\.sock|secret\.example|ciphertext|username/);
   }finally{await app.close();}
 });

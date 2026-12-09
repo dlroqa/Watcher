@@ -77,3 +77,22 @@ test('recording a model replacement revokes stale work and previous check eviden
     release();const result=await pending;assert.notEqual(result.statusCode,200);assert.doesNotMatch(result.body,/stale response/);
   }finally{release?.();await app.close();}
 });
+
+test('declared model revisions are admin-managed, bounded and invalidate previous evidence',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const {ah,uh}=await setup(db),url='/api/admin/providers/provider/models/model/replacement';
+    const read=async(headers=ah)=>app.inject({method:'GET',url,headers});
+    const first=(await read()).json();assert.equal(first.revision,null);assert.equal((await read(uh)).statusCode,403);
+    const write=payload=>app.inject({method:'POST',url,headers:ah,payload});
+    for(const revision of ['', 'bad value','bad\u202ename','x'.repeat(129),42])assert.equal((await write({confirm:true,expectedEpoch:first.epoch,revision})).statusCode,400);
+    db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model','old-evidence',Date.now());
+    const saved=await write({confirm:true,expectedEpoch:first.epoch,revision:'sha256:abc-123'});assert.equal(saved.statusCode,200);assert.ok(saved.json().epoch>first.epoch);
+    assert.equal((await read()).json().revision,'sha256:abc-123');assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
+    assert.equal((await write({confirm:true,expectedEpoch:first.epoch,revision:'stale'})).statusCode,409);assert.equal((await read()).json().revision,'sha256:abc-123');
+    db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model','old-evidence',Date.now());const prior=saved.json().epoch;
+    db.prepare('UPDATE model_revisions SET revision=? WHERE model_id=?').run('operator-v3','model');
+    const after=(await read()).json();assert.ok(after.epoch>prior);assert.equal(after.revision,'operator-v3');assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
+    assert.equal((await write({confirm:true,expectedEpoch:after.epoch,revision:null})).statusCode,200);assert.equal((await read()).json().revision,null);
+  }finally{await app.close();}
+});

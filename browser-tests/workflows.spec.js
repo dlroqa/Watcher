@@ -408,10 +408,12 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(localCard.getByText('Model context limits saved. Users should refresh their model list.')).toBeVisible();await expect(maxMessages).toBeEnabled();
   await maxMessages.fill('50');await maxJson.fill('100000');await localCard.getByRole('button',{name:'Save context limits'}).click();await expect(maxMessages).toBeEnabled();
   await localCard.getByText('Record model replacement for fixture-local').click();
+  await localCard.getByLabel('Declared model revision for fixture-local').fill('revision-v2');
   page.once('dialog',dialog=>dialog.dismiss());await localCard.getByRole('button',{name:'Record model replacement'}).click();
   await expect(page.getByText('Model replacement recorded. Rebuild temporary embedding indexes and rerun model checks.')).toHaveCount(0);
   page.once('dialog',dialog=>dialog.accept());await localCard.getByRole('button',{name:'Record model replacement'}).click();
   await expect(page.getByText('Model replacement recorded. Rebuild temporary embedding indexes and rerun model checks.')).toBeVisible();
+  await expect(localCard.getByLabel('Declared model revision for fixture-local')).toHaveValue('revision-v2');
 
   await localCard.getByRole('button',{name:'Enable',exact:true}).click();
   const malformedModels=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({code:'provider_invalid_response',error:'private upstream details'})});
