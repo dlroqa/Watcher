@@ -77,17 +77,23 @@ export class ConnectorRegistry {
       validators=entry.validators.get(operationId);
       if(!validators)throw new Error('Connector operation unavailable');
     }else if(operationId!==null)throw new Error('Connector operation unavailable');
-    if(context.signal?.aborted) throw new Error('Connector cancelled');
+    const signal=context.signal;
+    if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid connector cancellation signal');
+    if(signal?.aborted) throw new Error('Connector cancelled');
     const snapshot=(value,limit,direction)=>{let json;try{json=JSON.stringify(value);}catch{throw new Error('Connector data must be JSON serializable');}if(typeof json!=='string')throw new Error('Connector data must be JSON serializable');if(new TextEncoder().encode(json).length>limit)throw new Error(`Connector ${direction} limit exceeded`);return JSON.parse(json);};
+    const safeContext={actorId:context.actorId,environment:context.environment,grants:[...context.grants],...(validators?{operationId}: {})};
     const safeInput=snapshot(input,this.#limits.maxInputBytes,'input');
     if(validators&&!validators.input(safeInput))throw new Error('Invalid connector operation input');
-    const safeContext={actorId:context.actorId,environment:context.environment,grants:[...context.grants],...(validators?{operationId}: {})};
+    // Serialization can invoke caller code. Recheck lifecycle state before
+    // reserving a slot or starting the adapter.
+    if(entry.retired)throw new Error('Connector unavailable');
+    if(signal?.aborted)throw new Error('Connector cancelled');
     if(this.#active>=this.#limits.maxConcurrent)throw new Error('Connector concurrency limit exceeded');
     this.#active++;
     const controller=new AbortController();
     entry.active.add(controller);
     const cancel=()=>controller.abort();
-    context.signal?.addEventListener('abort',cancel,{once:true});
+    signal?.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(cancel,this.#limits.timeoutMs);
     let onAbort;
     const stopped=new Promise((_,reject)=>{onAbort=()=>reject(new Error('Connector cancelled or timed out'));controller.signal.addEventListener('abort',onAbort,{once:true});});
@@ -100,6 +106,6 @@ export class ConnectorRegistry {
     const settled=()=>{entry.active.delete(controller);this.#active--;};
     task.then(settled,settled);
     try {return await Promise.race([task,stopped]);}
-    finally {clearTimeout(timer);context.signal?.removeEventListener('abort',cancel);controller.signal.removeEventListener('abort',onAbort);}
+    finally {clearTimeout(timer);signal?.removeEventListener('abort',cancel);controller.signal.removeEventListener('abort',onAbort);}
   }
 }

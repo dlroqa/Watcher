@@ -84,6 +84,26 @@ test('connector enforces limits on the same serialized input the adapter receive
  assert.deepEqual(received,{visible:'bounded'});
 });
 
+test('input serialization cannot alter the adapter authorization snapshot',async()=>{
+ const r=new ConnectorRegistry(),grants=['test'];let received;
+ r.register(manifest,{execute:async(_input,context)=>{received=context.grants;return true;}});
+ assert.equal(await r.execute('test',{toJSON(){grants.push('extra');return {};}},{actorId:'a',environment:'browser',grants}),true);
+ assert.deepEqual(received,['test']);
+});
+
+test('cancellation or retirement during serialization prevents dispatch without leaking capacity',async()=>{
+ const r=new ConnectorRegistry({maxConcurrent:1});let calls=0;
+ r.register(manifest,{execute:async()=>{calls++;return true;}});
+ r.register({id:'other',version:1,environment:'browser'},{execute:async()=>true});
+ const context={actorId:'a',environment:'browser',grants:['test','other']},controller=new AbortController();
+ await assert.rejects(r.execute('test',{toJSON(){controller.abort();return {};}},{...context,signal:controller.signal}),/cancelled/);
+ assert.equal(calls,0);assert.equal(await r.execute('other',{},context),true);
+ await assert.rejects(r.execute('test',{}, {...context,signal:{aborted:false}}),/cancellation signal/);
+ assert.equal(await r.execute('other',{},context),true);
+ await assert.rejects(r.execute('test',{toJSON(){r.retire('test');return {};}},context),/unavailable/);
+ assert.equal(calls,0);assert.equal(await r.execute('other',{},context),true);
+});
+
 test('version 2 operations enforce trusted grants and detached input and output schemas',async()=>{
  const r=new ConnectorRegistry();let calls=0,seenContext;
  const operation={id:'search',description:'Find an item',effect:'read-only',inputSchema:{type:'object',properties:{query:{type:'string',maxLength:8}},required:['query'],additionalProperties:false},outputSchema:{type:'object',properties:{count:{type:'integer',minimum:0}},required:['count'],additionalProperties:false}};
