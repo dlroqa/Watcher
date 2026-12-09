@@ -617,9 +617,10 @@ test('administrator creates an account through the interface',async({page},testI
   await page.route('**/api/admin/providers/*/discover',repeatedPage);await cloudCard.getByRole('button',{name:'Discover models'}).click();await cloudCard.getByRole('button',{name:'Request next model page'}).click();
   await expect(cloudCard.getByRole('alert')).toContainText('repeated a pagination cursor');await expect(cloudCard.getByRole('button',{name:'Request next model page'})).toHaveCount(0);await page.unroute('**/api/admin/providers/*/discover',repeatedPage);
   await page.getByLabel('Discovery path for Test provider').clear();await cloudCard.getByRole('button',{name:'Save discovery path'}).click();await expect(page.getByText('Discovery path saved.')).toBeVisible();
-  page.once('dialog',dialog=>dialog.accept());
-  await cloudCard.getByRole('button',{name:'Test model'}).click();
-  await expect(page.getByText('Model streaming check passed.')).toBeVisible();
+  let checkCount=0,releaseCheck,checkStarted;const checkGate=new Promise(resolve=>{releaseCheck=resolve;}),checkReady=new Promise(resolve=>{checkStarted=resolve;});
+  const delayedCheck=async route=>{checkCount++;checkStarted();await checkGate;await route.continue();};await page.route('**/api/admin/providers/*/models/*/check',delayedCheck);
+  await cloudCard.getByRole('button',{name:'Test model'}).evaluate(button=>{window.__providerConfirm=window.confirm;window.confirm=()=>true;button.click();button.click();});
+  await checkReady;expect(checkCount).toBe(1);releaseCheck();await expect(page.getByText('Model streaming check passed.')).toBeVisible();await page.unroute('**/api/admin/providers/*/models/*/check',delayedCheck);await page.evaluate(()=>{window.confirm=window.__providerConfirm;delete window.__providerConfirm;});
   await cloudCard.getByText('Declared capabilities for test-model').click();
   await expect(cloudCard.getByText(/Streaming chat passed a synthetic check/)).toBeVisible();
   await expect(cloudCard.getByText('API key configured')).toBeVisible();
