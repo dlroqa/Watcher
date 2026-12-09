@@ -905,7 +905,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(body.expectedEpoch!==undefined&&body.expectedEpoch!==selected.epoch)return reply.code(409).send({error:'Embedding model changed; reload models and rebuild the index'});
     const day=new Date().toISOString().slice(0,10),usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage)return reply.code(429).send({error:'Daily request limit reached'});
-    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
+    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress; this attempt counted toward your daily limit'});
     const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller);
     const authorized=()=>{const current=selection();return sessionUser(db,token)?.id===user.id&&current?.provider_id===selected.provider_id&&current?.model_id===selected.model_id&&current?.epoch===selected.epoch;};
     const timer=setInterval(()=>{try{if(authorized())return;}catch{}controller.abort();},1000);timer.unref();
@@ -935,7 +935,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(user.id,day);
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
     const localLease=selected.is_local?acquireLocalLease(db):null;
-    if(selected.is_local&&!localLease)return reply.code(429).send({error:'Too many local inference requests in progress'});
+    if(selected.is_local&&!localLease)return reply.code(429).send({error:'Too many local inference requests in progress; this attempt counted toward your daily limit'});
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);

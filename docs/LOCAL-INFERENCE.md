@@ -31,3 +31,5 @@ The optional `local-engine-smoke` GitHub Actions job runs only for an Alpha-bran
 The socket proxy independently allows at most two active operations per proxy process, including discovery and embeddings, and rejects excess requests rather than queuing them. Capacity is held until the client response finishes or disconnects. This is an additional local resource limit, not a distributed quota or a replacement for the gateway’s database-backed leases.
 
 The proxy concurrency regression covers both successful completion and client disconnect; disconnect also signals the upstream request to stop. The engine may still have processed the request before receiving cancellation.
+
+Local chat and embedding attempts that pass authorization and reach quota accounting are counted even if the gateway then rejects them because both local inference leases are occupied. The response says that the attempt counted; the engine has not received that lease-rejected request. Discovery and synthetic checks use their own ordering and should not be inferred from this message.
