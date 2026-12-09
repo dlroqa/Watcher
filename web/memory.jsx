@@ -12,6 +12,25 @@ export default function Memory({account,onBack,onUseMemory,initialMemory=null}){
   async function refresh(v){const ids=await v.listIds(),values=[];for(const id of ids){const value=await v.get(id);if(value&&typeof value.text==='string')values.push({id,text:value.text,value});}if(active.current){setItems(values);const existing=new Set(values.map(value=>value.id));setSelectedIds(current=>current.filter(id=>existing.has(id)));}}
   function open(create){return run(async()=>{if(create&&password!==confirmation)throw new Error('Passphrases do not match.');const v=await (create?createMemoryVault(account,password):unlockMemoryVault(account,password));if(!active.current){v.lock();return;}vault.current=v;v.onChange(()=>{if(!active.current)return;staleRef.current=true;setStale(true);clearIndex();setNotice('');setError('Memories changed in another tab. Lock and unlock the vault to refresh.');});try{await refresh(v);}catch(e){v.lock();vault.current=null;throw e;}setPassword('');setConfirmation('');setResetConfirmation('');setOpened(true);});}
   function clearIndex(){operation.current?.abort();index.current?.dispose();index.current=null;setIndexed(false);setSemantic(null);setIndexProgress(null);}
+  useEffect(()=>{
+    if(!indexed||!index.current)return;
+    const snapshot=index.current,epoch=models?.find(item=>item.id===model)?.epoch;
+    let live=true,sequence=0;const controller=new AbortController();
+    async function recheck(){
+      if(document.visibilityState==='hidden')return;
+      const request=++sequence;
+      try{
+        const response=await fetch('/api/memory/embedding-models',{cache:'no-store',signal:controller.signal});
+        if(!response.ok)return;
+        const result=await response.json();
+        if(!live||request!==sequence||index.current!==snapshot||!Array.isArray(result.models))return;
+        const current=result.models.find(item=>item.id===model);
+        if(!current||current.epoch!==epoch){clearIndex();setModels(null);setModel('');setNotice('');setError('Embedding model changed; reload models and rebuild the index.');}
+      }catch{}
+    }
+    window.addEventListener('focus',recheck);document.addEventListener('visibilitychange',recheck);
+    return()=>{live=false;controller.abort();window.removeEventListener('focus',recheck);document.removeEventListener('visibilitychange',recheck);};
+  },[indexed,model,models]);
   function lock(){staleRef.current=false;setStale(false);clearIndex();vault.current?.lock();vault.current=null;setItems([]);setSelectedIds([]);setReviewSelection(false);setFromConversation(false);setEditing(null);setText('');setQuery('');setNewPassphrase('');setConfirmPassphrase('');setResetConfirmation('');setOpened(false);setError('');setNotice('');}
   function confirmLeaving(){return !(text.trim()||(editing&&editing.text!==editing.value.text))||window.confirm('Discard unsaved memory changes?');}
   function save(e){e.preventDefault();if(!text.trim())return;run(async()=>{await vault.current.put(crypto.randomUUID(),{text:text.trim()});clearIndex();await refresh(vault.current);setText('');setFromConversation(false);setNotice('Memory saved on this device.');});}
