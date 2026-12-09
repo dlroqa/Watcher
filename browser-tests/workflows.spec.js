@@ -595,7 +595,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Tool arguments').fill(JSON.stringify({input:'synthetic',bidi:'before\u202eafter'}));
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
-  await expect(page.getByText(/fixture ⟦U\+202E⟧result/)).toBeVisible();
+  await expect(page.getByText(/fixture ⟦U\+202E⟧result/).first()).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Add result to chat draft'}).click();
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/fixture \u202eresult/);
   await expect(page.getByText('Tool result added to your draft. Review it before sending.')).toBeVisible();
