@@ -42,3 +42,5 @@ From the comparison view, a user can copy two to four selected memories into an 
 New memories record a device save time, and edits record a device edit time, inside the encrypted record. The list and comparison view display valid timestamps in UTC; existing records without them show that the save time is unavailable. Timestamps are unverified device clock values, can be changed in imported backups, and do not establish when a fact became true or which conflicting memory is correct.
 
 When indexing or search is canceled, or a temporary index is disposed while an adapter is responding, the returned vector is discarded before validation or ranking. Cancellation remains cooperative: an adapter may already have received text and may continue until it settles.
+
+New vault creation and passphrase changes reject unpaired Unicode surrogates so key derivation does not silently replace them. Unlock and backup restore retain the previous encoding behavior for compatibility with existing vaults. A user with an affected existing passphrase can unlock or restore it and then change to a well-formed passphrase.

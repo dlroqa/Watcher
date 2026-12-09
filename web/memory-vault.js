@@ -11,6 +11,7 @@ function announce(account){const channel=openChannel();try{channel?.postMessage(
 const aad=(account,id)=>encoder.encode(JSON.stringify(['watcher-memory-vault',1,account,id]));
 function identifier(value){if(typeof value!=='string'||!value||value.length>256)throw new Error('Invalid vault identifier');}
 function passphrase(value){if(typeof value!=='string'||value.length<12||value.length>1024)throw new Error('Passphrase must contain 12–1024 characters');}
+function newPassphrase(value){passphrase(value);if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value))throw new Error('New passphrase must contain valid Unicode');}
 async function database(){return new Promise((resolve,reject)=>{const request=indexedDB.open(DATABASE,1);request.onupgradeneeded=()=>{request.result.createObjectStore('vaults',{keyPath:'account'});request.result.createObjectStore('records',{keyPath:['account','id']});};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('Vault database blocked'));});}
 async function keyFor(password,salt){const material=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:ITERATIONS},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
 async function encrypt(key,account,id,value){const iv=crypto.getRandomValues(new Uint8Array(12));const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(account,id)},key,value);return {iv,ciphertext};}
@@ -75,7 +76,7 @@ export async function restoreMemoryVault(account,password,backup){
 }
 
 export async function createMemoryVault(account,password){
-  identifier(account);passphrase(password);
+  identifier(account);newPassphrase(password);
   const db=await database();
   try{
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt);
@@ -138,7 +139,7 @@ class MemoryVault{
   }
   async delete(id){identifier(id);this.#unlocked();await deleteMemory(this.#db,this.#account,id,this.#stamp);this.#notify();}
   async changePassphrase(password){
-    passphrase(password);const oldKey=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
+    newPassphrase(password);const oldKey=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
     if(safeStamp(vault)!==this.#stamp)throw new Error('Vault key changed; unlock again.');
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt),replacements=[];
     for(const record of records){let plaintext;try{plaintext=await decrypt(oldKey,this.#account,record.id,record);}catch{throw new Error('Memory could not be decrypted; passphrase unchanged.');}const encrypted=await encrypt(key,this.#account,record.id,plaintext);replacements.push({account:this.#account,id:record.id,...encrypted});}

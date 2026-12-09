@@ -209,6 +209,22 @@ test('vault reset is atomic, account-scoped and invalidates old instances after 
   expect(result).toEqual({aborted:true,afterAbort:{text:'original'},notification:true,restoreNotification:true,rejectedAfterReset:true,rejectedAfterRestore:true,deleteRejected:true,otherValue:{text:'other account'},value:{text:'original'},late:null});
 });
 
+test('new vault passphrases reject malformed Unicode without blocking legacy unlock or restore',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault,restoreMemoryVault,resetMemoryVault}=await import('/memory-vault-test-module.js');
+    const legacy='legacy-passphrase-\ud800',equivalent='legacy-passphrase-\ufffd';let createRejected=false,rotationRejected=false;
+    try{await createMemoryVault('bad',legacy);}catch(error){createRejected=/Unicode/.test(error.message);}
+    const original=await createMemoryVault('legacy',equivalent);await original.put('one',{text:'preserved'});const backup=await original.exportBackup();original.lock();
+    const unlocked=await unlockMemoryVault('legacy',legacy);try{await unlocked.changePassphrase(legacy);}catch(error){rotationRejected=/Unicode/.test(error.message);}const before=await unlocked.get('one');unlocked.lock();
+    await resetMemoryVault('legacy');await restoreMemoryVault('legacy',legacy,backup);const restored=await unlockMemoryVault('legacy',legacy),after=await restored.get('one');
+    await restored.changePassphrase('new-passphrase-👩‍💻');restored.lock();const fresh=await unlockMemoryVault('legacy','new-passphrase-👩‍💻'),final=await fresh.get('one');fresh.lock();
+    return {createRejected,rotationRejected,before,after,final};
+  });
+  expect(result).toEqual({createRejected:true,rotationRejected:true,before:{text:'preserved'},after:{text:'preserved'},final:{text:'preserved'}});
+});
+
 test('encrypted backup restores atomically and rejects wrong passwords or tampering',async({page})=>{
   const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));
