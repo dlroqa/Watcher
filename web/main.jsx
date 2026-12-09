@@ -39,6 +39,22 @@ function App(){
     return()=>{try{channel?.close();}catch{}authChannel.current=null;};
   },[]);
   useEffect(()=>{const version=accountVersion.current;api('/api/auth/me').then(x=>{if(version===accountVersion.current)setUser(x.user);}).catch(()=>{}).finally(()=>{if(version===accountVersion.current)setLoading(false);});},[]);
+  useEffect(()=>{
+    if(!user)return;
+    let active=true,request=0;
+    async function revalidate(){
+      if(document.visibilityState==='hidden')return;
+      const current=++request,version=accountVersion.current;
+      try{
+        const response=await fetch('/api/auth/me',{cache:'no-store'});
+        let changed=response.status===401;
+        if(response.ok){const result=await response.json();changed=result.user?.id!==user.id||result.user?.role!==user.role;}
+        if(active&&current===request&&version===accountVersion.current&&changed){clearAccountState();setError('Session changed. Sign in again.');}
+      }catch{}
+    }
+    window.addEventListener('focus',revalidate);window.addEventListener('pageshow',revalidate);document.addEventListener('visibilitychange',revalidate);
+    return()=>{active=false;window.removeEventListener('focus',revalidate);window.removeEventListener('pageshow',revalidate);document.removeEventListener('visibilitychange',revalidate);};
+  },[user]);
   useEffect(()=>{if(!user)return;let active=true;const version=accountVersion.current,valid=()=>active&&version===accountVersion.current;setModelsLoading(true);api('/api/models').then(result=>{if(valid()){setModels(result.models);setModel(result.models[0]?.id||'');}}).catch(e=>{if(valid())setError(`Could not load models: ${e.message}`);}).finally(()=>{if(valid())setModelsLoading(false);});listChats(user.id).then(stored=>{if(valid()){setChats(stored);setChat(stored[0]||null);}}).catch(e=>{if(valid())setError(`Could not load conversations: ${e.message}`);});return()=>{active=false;modelRequest.current++;abort.current?.abort();};},[user]);
   async function refreshModels(){const request=++modelRequest.current;setModelsLoading(true);setError('');try{const result=await api('/api/models');if(request!==modelRequest.current)return;setModels(result.models);if(model&&!result.models.some(item=>item.id===model)){setModel('');setNotice('The selected model is no longer available. Choose another model before sending.');}}catch(e){if(request===modelRequest.current)setError(`Could not refresh models: ${e.message}`);}finally{if(request===modelRequest.current)setModelsLoading(false);}}
   async function login(e){e.preventDefault();setError('');const version=accountVersion.current,form=new FormData(e.currentTarget);try{const result=await api('/api/auth/login',{method:'POST',headers,body:JSON.stringify({username:form.get('username'),password:form.get('password')})});if(version!==accountVersion.current)return;setUser(result.user);announceAuth('login',result.user.id);}catch(e){if(version===accountVersion.current)setError(e.message);}}
