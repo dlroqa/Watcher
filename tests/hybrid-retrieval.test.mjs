@@ -99,3 +99,9 @@ test('retrieval pages preserve ranking and reject invalid offsets',()=>{
   assert.deepEqual(hybridRetrieve({...input,offset:53}),[]);
   for(const offset of [-1,5001,1.5,NaN,'1'])assert.throws(()=>hybridRetrieve({...input,offset}),/offset/);
 });
+
+test('full semantic rankings remain bounded',()=>{
+  const docs=Array.from({length:120},(_,i)=>({id:`item-${i}`,scope:'alice',text:'garden'}));
+  assert.equal(hybridRetrieve({documents:docs,scope:'alice',query:'garden',limit:1000}).length,120);
+  assert.throws(()=>hybridRetrieve({documents:docs,scope:'alice',query:'garden',limit:1001}),/retrieval/);
+});

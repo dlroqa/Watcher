@@ -11,7 +11,7 @@ function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').mat
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
 export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,offset=0,minSemanticScore=0,minKeywordCoverage=0,matchMode='either',includeDetails=false,signal}={}){
-  if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid retrieval request');
+  if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>1000)throw new Error('Invalid retrieval request');
   if(!Number.isInteger(offset)||offset<0||offset>MAX_DOCUMENTS)throw new Error('Invalid retrieval offset');
   if(typeof includeDetails!=='boolean')throw new Error('Invalid retrieval detail option');
   if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');

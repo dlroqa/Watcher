@@ -86,7 +86,7 @@ test('invalid limits and empty indexes never send query text to the adapter',asy
   const local={...adapter,embed:async()=>{calls++;return [1,0];}};
   const populated=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'a',text:'private memory'}]});
   assert.equal(calls,1);
-  for(const limit of [0,101,1.5,NaN,'10'])await assert.rejects(populated.search('private query',{limit}),/retrieval limit/);
+  for(const limit of [0,1001,1.5,NaN,'10'])await assert.rejects(populated.search('private query',{limit}),/retrieval limit/);
   assert.equal(calls,1);
   const empty=await buildSemanticIndex({scope:'a',adapter:local,documents:[]});
   assert.deepEqual(await empty.search('private query'),[]);assert.equal(calls,1);
@@ -100,4 +100,13 @@ test('both-signal search filters semantic-only matches and rejects invalid mode 
   await assert.rejects(index.search('garden',{matchMode:'invalid'}),/match mode/);assert.equal(queries,0);
   assert.deepEqual((await index.search('garden',{matchMode:'both'})).map(item=>item.id),['both']);
   assert.deepEqual((await index.search('garden')).map(item=>item.id),['both','semantic']);index.dispose();
+});
+
+test('semantic search can retrieve a bounded full ranking with one query embedding',async()=>{
+  let queries=0;const local={...adapter,embed:async(_text,{purpose})=>{if(purpose==='query')queries++;return [1,0];}};
+  const documents=Array.from({length:120},(_,i)=>({id:`item-${String(i).padStart(3,'0')}`,text:'garden'}));
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents});
+  const results=await index.search('garden',{limit:1000,includeDetails:true});
+  assert.equal(results.length,120);assert.equal(queries,1);assert.equal(results[0].id,'item-000');assert.equal(results[119].id,'item-119');
+  index.dispose();
 });
