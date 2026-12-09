@@ -89,6 +89,7 @@ test('model discovery pins TLS, limits responses and never follows redirects',as
     await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',after:'model?/&next=evil'},deps);
     assert.equal(seen.url,'/v1/models?after=model%3F%2F%26next%3Devil');assert.equal(seen.authorization,'Bearer fixture-key');
     await assert.rejects(openProviderModels(`https://provider.test:${port}/v1/models`,{after:'bad\nvalue'},deps),/cursor/);
+    await assert.rejects(openProviderModels(`https://provider.test:${port}/v1/models`,{after:'bad\ud800'},deps),/cursor/);
     for(const mode of ['api-key','x-api-key']){
       await openProviderModels(`https://provider.test:${port}/v1/models`,{credential:'fixture-key',authMode:mode},deps);
       assert.equal(seen.authorization,undefined);assert.deepEqual(credentialHeaders,{api:mode==='api-key'?'fixture-key':undefined,x:mode==='x-api-key'?'fixture-key':undefined});

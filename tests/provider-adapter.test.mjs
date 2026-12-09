@@ -82,4 +82,6 @@ test('model pages retain only a valid pagination signal and never follow provide
   assert.deepEqual(parseModelPage(JSON.stringify({data:[],has_more:false})),{models:[],hasMore:false,nextAfter:null});
   assert.deepEqual(parseModelPage(JSON.stringify({data:[]})),{models:[],hasMore:null,nextAfter:null});
   for(const value of [null,'true',1,{},[]])assert.throws(()=>parseModelPage(JSON.stringify({data:[],has_more:value})),error=>error.code==='invalid_response');
+  for(const id of ['bad\ud800','bad\udfff'])assert.throws(()=>parseModelPage(JSON.stringify({data:[{id}],has_more:true})),error=>error.code==='invalid_response');
+  assert.equal(parseModelPage(JSON.stringify({data:[{id:'model-👩‍💻'}],has_more:true})).nextAfter,'model-👩‍💻');
 });

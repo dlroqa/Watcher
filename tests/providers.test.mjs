@@ -120,7 +120,7 @@ test('manual model registration rejects control characters while preserving prov
     const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,0)').run('provider','Fixture','https://example.com/v1/chat/completions','fixture');
     const url='/api/admin/providers/provider/models';
-    for(const model of ['model\nname','\tmodel','model\u0000name','model\u0085name','model\u202ename','model\u2066name','model\u061cname'])assert.equal((await app.inject({method:'POST',url,headers,payload:{model}})).statusCode,400);
+    for(const model of ['model\nname','\tmodel','model\u0000name','model\u0085name','model\u202ename','model\u2066name','model\u061cname','model\ud800','model\udfff','\ud800x\udc00'])assert.equal((await app.inject({method:'POST',url,headers,payload:{model}})).statusCode,400);
     for(const model of ['org/model:2026','model with spaces','模型-v1.2','نموذج-v1','👩‍💻-v1']){
       const response=await app.inject({method:'POST',url,headers,payload:{model:` ${model} `}});assert.equal(response.statusCode,201);assert.equal(response.json().model.model_id,model);
     }

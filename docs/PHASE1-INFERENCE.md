@@ -49,3 +49,5 @@ Conversation writes and deletes compare the last saved local snapshot transactio
 Browser regression coverage includes a conflict after a chat request has started: the received partial response is retained in a separate incomplete conflict copy while the other tab’s update remains in the original. This does not prevent or reverse provider-side processing.
 
 Administrators can filter registered model IDs within each provider. Filtering is local to the screen and preserves unsaved settings in hidden model rows; it does not change model registration or access.
+
+New model registrations, discovered IDs and pagination cursors reject unpaired Unicode surrogates, which cannot be represented consistently in UTF-8 and URLs. Valid Unicode model IDs remain supported; existing database records are not rewritten.

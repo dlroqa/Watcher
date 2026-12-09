@@ -809,7 +809,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;
-    if(!validModelId(model)) return reply.code(400).send({error:'Invalid model ID; use 1–200 characters without control characters'});
+    if(!validModelId(model)) return reply.code(400).send({error:'Invalid model ID; use valid Unicode, up to 200 UTF-16 code units, without control characters'});
     if(!db.prepare('SELECT id FROM providers WHERE id=?').get(request.params.id)) return reply.code(404).send({error:'Provider not found'});
     const id=randomUUID();
     db.exec('BEGIN IMMEDIATE');
