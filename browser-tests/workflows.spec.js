@@ -383,6 +383,9 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Refresh account usage'}).click();await expect(page.getByText(/Usage for .* UTC/)).toBeVisible();
 
   await expect(page.getByText('Local socket: configured · Local embeddings: enabled by operator')).toBeVisible();
+  await expect(page.getByText(/Snapshot captured: .* UTC/)).toBeVisible();
+  await expect(page.getByText(/Enabled registered models on enabled providers: .* Enabled providers without enabled models: .* Configured MCP connections:/)).toBeVisible();
+  await expect(page.getByText('These counts do not check model availability, account access, or MCP connectivity.')).toBeVisible();
   await expect(page.getByText(/Counted attempts on .* UTC: .* inference · .* MCP tool calls/)).toBeVisible();
   await expect(page.getByText(/Totals include failed attempts that reached accounting/)).toBeVisible();
   await expect(page.getByText(/CI, live integrations, deployment validation, and production approval are separate checks/)).toBeVisible();

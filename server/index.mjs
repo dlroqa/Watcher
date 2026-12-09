@@ -200,13 +200,19 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   };
   app.get('/api/admin/operations',{preHandler:admin},async()=>{
     const now=Date.now(),usageDay=new Date(now).toISOString().slice(0,10);
-    return {stage:'pre-alpha',schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version,
+    db.exec('BEGIN');
+    try{const snapshot={stage:'pre-alpha',asOf:new Date(now).toISOString(),schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version,
       localSocketConfigured:!!localTransport,localEmbeddingsEnabled:!!localTransport&&enableLocalEmbeddings===true,
       activeLocalLeases:db.prepare('SELECT count(*) AS count FROM local_inference_leases WHERE expires_at>?').get(now).count,
       activeMcpLeases:db.prepare('SELECT count(*) AS count FROM mcp_leases WHERE expires_at>?').get(now).count,
       enabledProviders:db.prepare('SELECT count(*) AS count FROM providers WHERE enabled=1').get().count,
+      enabledModels:db.prepare('SELECT count(*) AS count FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1').get().count,
+      providersWithoutEnabledModels:db.prepare('SELECT count(*) AS count FROM providers p WHERE p.enabled=1 AND NOT EXISTS(SELECT 1 FROM models m WHERE m.provider_id=p.id AND m.enabled=1)').get().count,
+      configuredMcpConnections:db.prepare('SELECT count(*) AS count FROM mcp_connections').get().count,
       usageDay,inferenceRequests:db.prepare('SELECT COALESCE(sum(requests),0) AS count FROM usage_daily WHERE day=?').get(usageDay).count,
       mcpToolCalls:db.prepare('SELECT COALESCE(sum(calls),0) AS count FROM mcp_usage WHERE day=?').get(usageDay).count};
+      db.exec('COMMIT');return snapshot;
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/usage',{preHandler:admin},async(request,reply)=>{
     const cursor=request.query.cursor;
