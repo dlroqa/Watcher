@@ -310,7 +310,16 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByLabel('New memory')).toHaveValue('Partial response');
   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Back to chat'}).click();
   await expect(page.getByLabel('New memory')).toHaveValue('Partial response');
-  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Back to chat'}).click();
+  await page.getByRole('button',{name:'Save memory'}).click();
+  await expect(page.getByText('Memory saved on this device.')).toBeVisible();
+  await page.getByRole('button',{name:'Lock vault'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('a different long passphrase');await page.getByRole('button',{name:'Unlock vault'}).click();
+  const partialMemory=page.locator('.recall-item').filter({hasText:'Partial response'});
+  await expect(partialMemory).toContainText('Includes an incomplete assistant response');
+  await partialMemory.getByRole('button',{name:'Edit memory'}).click();await partialMemory.getByLabel('Edit memory text').fill('Reviewed partial response');await partialMemory.getByRole('button',{name:'Save changes'}).click();
+  const editedPartial=page.locator('.recall-item').filter({hasText:'Reviewed partial response'});await expect(editedPartial).toContainText('Includes an incomplete assistant response');
+  await editedPartial.getByRole('button',{name:'Add to draft'}).click();
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/Saved memory \(includes an incomplete assistant response\):\nReviewed partial response/);
   await expect(page.getByText('Partial response')).toBeVisible();
   await page.reload();
   await expect(page.getByText('Response incomplete')).toBeVisible();
