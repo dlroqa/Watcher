@@ -65,8 +65,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Vault passphrase',{exact:true}).fill('correct horse battery staple');await page.getByLabel('Confirm passphrase for new vault').fill('correct horse battery staple');await page.getByRole('button',{name:'Create vault'}).click();
   await expect(page.getByText('Temporary reset memory')).toHaveCount(0);
   await page.getByLabel('New memory').fill('A private saved fact');
-  await page.getByRole('button',{name:'Save memory'}).click();
+  await page.getByLabel('New memory').evaluate(input=>{input.form.requestSubmit();input.form.requestSubmit();});
   await expect(page.getByText('A private saved fact')).toBeVisible();
+  await expect(page.locator('.recall-item').filter({hasText:'A private saved fact'})).toHaveCount(1);
   await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();
   await page.getByLabel('New memory').fill('A different garden note');
   await page.getByRole('button',{name:'Save memory'}).click();
