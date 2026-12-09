@@ -14,7 +14,7 @@ export async function checkSyntheticStream(stream,signal){
       if(data==='[DONE]'){done=true;break;}
       const {content,refusal,issue}=parseChatEvent(data);if(issue)throw new Error(issue);
       if(refusal)throw new Error('Provider refused the synthetic check');
-      if(typeof content==='string'&&content.length)sawText=true;
+      if(typeof content==='string'&&content.trim().length)sawText=true;
     }
   }
   try{

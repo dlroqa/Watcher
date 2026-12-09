@@ -14,6 +14,8 @@ import {encryptCredential} from '../server/secrets.mjs';
 test('synthetic stream check requires complete nonempty bounded output',async()=>{
   await checkSyntheticStream(Readable.from(['data: {"choices":[{"delta":{"content":"fixture"}}]}\r','\n\r\ndata: [DONE]\r\r']));
   await assert.rejects(checkSyntheticStream(Readable.from(['data: [DONE]\n\n'])),/nonempty|text stream/);
+  await assert.rejects(checkSyntheticStream(Readable.from([`data: ${JSON.stringify({choices:[{delta:{content:' \t\n\u2003'}}]})}\n\ndata: [DONE]\n\n`])),/text stream/);
+  await checkSyntheticStream(Readable.from([`data: ${JSON.stringify({choices:[{delta:{content:'  '}}]})}\n\ndata: ${JSON.stringify({choices:[{delta:{content:' x '}}]})}\n\ndata: [DONE]\n\n`]));
   await assert.rejects(checkSyntheticStream(Readable.from(['data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'])),/text stream/);
   await assert.rejects(checkSyntheticStream(Readable.from(['data: '+ 'x'.repeat(262145)])),/limit/);
 });
@@ -45,7 +47,7 @@ test('older synthetic evidence is not treated as verified under stricter checks'
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v6','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch])).digest('hex');
+    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v8','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch,64,0])).digest('hex');
     db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
     const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
     assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);
@@ -164,7 +166,7 @@ test('large authorized model listings retain scoped declarations and current che
     db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-0','chat');
     db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-1100','vision');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const fingerprint=model=>createHash('sha256').update(JSON.stringify(['chat-stream-v8','provider',model,endpoint,credential,0,'max_tokens','',epoch,64,0])).digest('hex');
+    const fingerprint=model=>createHash('sha256').update(JSON.stringify(['chat-stream-v9','provider',model,endpoint,credential,0,'max_tokens','',epoch,64,0])).digest('hex');
     const check=db.prepare('INSERT INTO model_checks VALUES(?,?,?)');check.run('model-0',fingerprint('name-0'),123);check.run('model-1','stale',124);check.run('model-1100',fingerprint('name-1100'),125);
     const response=await app.inject({method:'GET',url:'/api/models',headers:uh});assert.equal(response.statusCode,200);assert.doesNotMatch(response.body,/private-fixture-ciphertext/);
     const models=response.json().models;assert.equal(models.length,1100);assert.equal(models.some(model=>model.id==='model-1100'),false);
