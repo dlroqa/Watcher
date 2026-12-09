@@ -18,15 +18,18 @@ try{
   const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=mcp.test','-addext','subjectAltName=DNS:mcp.test'],{stdio:'ignore'});
   const ca=readFileSync(cert);
-  for(const enableJsonResponse of [true,false]){
+  for(const [enableJsonResponse,requestedVersion] of [true,false].flatMap(json=>['2025-11-25','2025-06-18'].map(version=>[json,version]))){
     const sdk=new McpServer({name:'watcher-interop',version:'1.0.0'});
     sdk.registerTool('greet',{description:'Greet a person',inputSchema:{name:z.string()}},async({name})=>({content:[{type:'text',text:`Hello, ${name}!`}]}));
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>randomUUID(),enableJsonResponse});
     await sdk.connect(transport);
-    const server=createServer({key:readFileSync(key),cert:ca},(req,res)=>{transport.handleRequest(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();});});
+    const requests=[];
+    const server=createServer({key:readFileSync(key),cert:ca},(req,res)=>{requests.push({method:req.method,version:req.headers['mcp-protocol-version']});transport.handleRequest(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();});});
     server.listen(0,'127.0.0.1');await once(server,'listening');
     const endpoint=`https://mcp.test:${server.address().port}/mcp`;
-    const client=createMcpClient(createMcpTransport(endpoint,{}, {ca,resolveEndpoint:async value=>({url:new URL(value),address:'127.0.0.1'})}));
+    const raw=createMcpTransport(endpoint,{}, {ca,resolveEndpoint:async value=>({url:new URL(value),address:'127.0.0.1'})});
+    // Force the initial offer only in this fixture to exercise the SDK's older version.
+    const client=createMcpClient({request:(message,options)=>raw.request(message.method==='initialize'?{...message,params:{...message.params,protocolVersion:requestedVersion}}:message,options),notify:(message,options)=>raw.notify(message,options),close:()=>raw.close()});
     try{
       await client.initialize();
       const tools=await client.listTools(),tool=tools.find(item=>item.name==='greet');
@@ -35,7 +38,8 @@ try{
       const result=await client.callTool('greet',{name:'Watcher'});
       assert.equal(result.content[0].text,'Hello, Watcher!');
       await client.close();
-      console.log(`Official SDK interoperability passed (${enableJsonResponse?'JSON':'SSE'}).`);
+      assert.equal(requests[0].version,undefined);assert.ok(requests.slice(1).every(request=>request.version===requestedVersion));assert.equal(requests.at(-1).method,'DELETE');
+      console.log(`Official SDK interoperability passed (${enableJsonResponse?'JSON':'SSE'}, ${requestedVersion}).`);
     }finally{await sdk.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   }
 }finally{rmSync(dir,{recursive:true,force:true});}
