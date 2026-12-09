@@ -1,7 +1,18 @@
 import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 
-async function login(page,name,testInfo){await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+async function login(page,name,testInfo){
+  await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}
+  await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');
+  if(testInfo){
+    let release,started,calls=0;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
+    const hold=async route=>{calls++;started();await gate;await route.continue();};await page.route('**/api/auth/login',hold);
+    try{await page.getByRole('button',{name:'Sign in'}).click();await entered;await expect(page.getByRole('button',{name:'Signing in…'})).toBeDisabled();
+      await page.locator('form.login').evaluate(form=>form.requestSubmit());await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));expect(calls).toBe(1);
+    }finally{release();}
+    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();await page.unroute('**/api/auth/login',hold);
+  }else{await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+}
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   test.setTimeout(60000);
   await login(page,'browseradmin',testInfo);
