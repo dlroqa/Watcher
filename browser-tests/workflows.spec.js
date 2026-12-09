@@ -587,8 +587,9 @@ test('administrator creates an account through the interface',async({page},testI
   const mcpUsed=(await page.evaluate(async()=>await (await fetch('/api/usage')).json())).mcpUsed;
   await expect(page.getByLabel('Daily MCP usage')).toContainText(`${mcpUsed} / 100 MCP tool-call attempts today`);
   await expect(page.getByRole('status')).toContainText('The remote tool reported an error');
+  await page.getByLabel('Result excerpt for chat').fill('Reviewed error excerpt');await page.getByText('Preview excerpt with directional controls visible').click();await expect(page.locator('details').filter({hasText:'Preview excerpt with directional controls visible'})).toContainText('Reviewed error excerpt');
   await page.getByRole('button',{name:'Add result to chat draft'}).click();
-  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/MCP tool error from.*untrusted external content/s);
+  await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/MCP tool error from.*untrusted external content, excerpt.*Reviewed error excerpt/s);
   await page.getByLabel('Message',{exact:true}).clear();await page.getByRole('button',{name:'MCP connections'}).click();
   await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await page.getByLabel('Tool arguments').fill(JSON.stringify({input:'synthetic',bidi:'before\u202eafter'}));
