@@ -105,6 +105,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByText('Review indexing selection',{exact:true}).click();
   const selectionReview=page.locator('.selection-review');
   await expect(selectionReview.getByText('A private saved fact',{exact:true})).toBeVisible();
+  const exportPlain=page.getByRole('button',{name:'Export reviewed selection as plaintext'});page.once('dialog',dialog=>dialog.dismiss());await exportPlain.click();await expect(exportPlain).toBeEnabled();
+  const plaintextDownload=page.waitForEvent('download');page.once('dialog',dialog=>dialog.accept());await exportPlain.click();const plaintextFile=await plaintextDownload;expect(plaintextFile.suggestedFilename()).toBe('watcher-memory-documents-plaintext.json');
+  const plaintextStream=await plaintextFile.createReadStream();let plaintext='';for await(const chunk of plaintextStream)plaintext+=chunk;const exported=JSON.parse(plaintext);expect(exported.format).toBe('watcher-memory-documents');expect(exported.version).toBe(1);expect(exported.documents.map(item=>item.text).sort()).toEqual(['A different garden note edited','A private saved fact']);
   await selectionReview.getByRole('button',{name:'Remove A private saved fact from indexing selection'}).click();
   await expect(page.getByText('1 of 2 memories selected for indexing.')).toBeVisible();
   await expect(selectionReview.getByText('A private saved fact',{exact:true})).toHaveCount(0);
