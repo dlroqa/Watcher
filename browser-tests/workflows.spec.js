@@ -263,7 +263,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Interruption noted')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();
   await page.getByLabel('Message',{exact:true}).fill('Private unfinished draft');
-  const memoryTab=await page.context().newPage();await memoryTab.goto('/');await memoryTab.getByRole('button',{name:'Encrypted memories'}).click();
+  const memoryTab=await page.context().newPage();await memoryTab.goto('/');await memoryTab.locator('aside').getByRole('button',{name:'Encrypted memories'}).click();
   await memoryTab.getByLabel('Vault passphrase',{exact:true}).fill('a different long passphrase');await memoryTab.getByRole('button',{name:'Unlock vault'}).click();
   await expect(memoryTab.getByText('A private saved fact')).toBeVisible();
   const streamTab=await page.context().newPage();await streamTab.goto('/');await expect(streamTab.getByLabel('Message',{exact:true})).toBeVisible();
