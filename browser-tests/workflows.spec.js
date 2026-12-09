@@ -444,6 +444,7 @@ test('administrator creates an account through the interface',async({page},testI
   const localCard=page.locator('.provider').filter({has:page.getByText(name,{exact:true})});
   await localCard.getByText('Declared capabilities for fixture-local').click();
   await localCard.getByLabel('chat',{exact:true}).check();
+  const registeredFilter=localCard.getByLabel(`Filter registered models for ${name}`);await registeredFilter.fill('missing');await expect(localCard.getByText('Showing 0 of 1 registered models.')).toBeVisible();await expect(localCard.getByLabel('chat',{exact:true})).toBeHidden();await registeredFilter.clear();await expect(localCard.getByLabel('chat',{exact:true})).toBeChecked();
   await localCard.getByRole('button',{name:'Save capabilities'}).click();
   await expect(page.getByText('Declared capabilities saved.')).toBeVisible();
   await expect(localCard.getByText('Verified capabilities: none.')).toBeVisible();

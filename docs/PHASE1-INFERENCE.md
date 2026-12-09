@@ -47,3 +47,5 @@ The chat screen rejects overlapping submissions from the same screen, including 
 Conversation writes and deletes compare the last saved local snapshot transactionally, rejecting changes made by another tab. A conflicting chat operation preserves its in-progress messages in a new local conflict copy when possible and tells the user to review both copies; failure to save a copy leaves the visible text for manual recovery. A provider request already sent before a conflict may still be processed and counted. Older conversations are compared without a storage migration.
 
 Browser regression coverage includes a conflict after a chat request has started: the received partial response is retained in a separate incomplete conflict copy while the other tab’s update remains in the original. This does not prevent or reverse provider-side processing.
+
+Administrators can filter registered model IDs within each provider. Filtering is local to the screen and preserves unsaved settings in hidden model rows; it does not change model registration or access.
