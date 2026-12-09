@@ -24,14 +24,18 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
     if(!isPrivateIPv4(address)||typeof serverName!=='string'||serverName.length>253||!serverName||isIP(serverName)||!/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(serverName)||(!Buffer.isBuffer(ca)&&typeof ca!=='string')||!ca.length||Buffer.byteLength(ca)>65536||(token!==undefined&&!validHeaderCredential(token)))throw new Error('Invalid private engine configuration');
     privateTarget=Object.freeze({address,serverName,ca:Buffer.isBuffer(ca)?Buffer.from(ca):ca,token});
   }
+  let active=0;const maxConcurrent=2;
   const server=createServer(async(req,res)=>{
     const discovery=req.method==='GET'&&req.url==='/v1/models',chat=req.method==='POST'&&req.url==='/v1/chat/completions',embedding=enableEmbeddings===true&&req.method==='POST'&&req.url==='/v1/embeddings';
     if((!discovery&&!chat&&!embedding)||req.headers.authorization||req.headers.cookie){res.writeHead(403);res.end();return;}
+    if(active>=maxConcurrent){req.resume();res.writeHead(429);res.end();return;}
+    active++;
     const controller=new AbortController(),deadline=setTimeout(()=>{controller.abort();req.destroy();},timeoutMs);
     let upstream,bounded;
     const cancel=()=>{if(!res.writableFinished)controller.abort();};
     res.once('close',cancel);req.once('aborted',cancel);
-    const cleanup=()=>{clearTimeout(deadline);res.removeListener('close',cancel);req.removeListener('aborted',cancel);};
+    let cleaned=false;const cleanup=()=>{if(cleaned)return;cleaned=true;active--;clearTimeout(deadline);res.removeListener('close',cancel);res.removeListener('close',cleanup);res.removeListener('finish',cleanup);req.removeListener('aborted',cancel);};
+    res.once('close',cleanup);res.once('finish',cleanup);
     try{
       let size=0;const chunks=[];
       for await(const chunk of req){size+=chunk.length;if(size>131072)throw new Error('Request limit');chunks.push(chunk);}
@@ -48,7 +52,7 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
       let bytes=0;const limit=discovery||embedding?262144:2097152;
       bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>limit)done(new Error('Response limit'));else done(null,chunk);}});
       upstream.on('error',error=>bounded.destroy(error));bounded.on('error',()=>res.destroy());
-      bounded.once('close',()=>{cleanup();controller.abort();upstream.destroy();});
+      bounded.once('close',()=>{controller.abort();upstream.destroy();});
       res.writeHead(200,{'content-type':contentType,'cache-control':'no-store'});upstream.pipe(bounded).pipe(res);
     }catch{cleanup();controller.abort();upstream?.destroy();bounded?.destroy();if(!res.headersSent){res.writeHead(502);res.end();}else res.destroy();}
   });
