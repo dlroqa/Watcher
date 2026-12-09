@@ -77,3 +77,11 @@ test('invalid limits and empty indexes never send query text to the adapter',asy
   await assert.rejects(empty.search('private query',{limit:0}),/retrieval limit/);
   empty.dispose();populated.dispose();
 });
+
+test('both-signal search filters semantic-only matches and rejects invalid mode before embedding',async()=>{
+  let queries=0;const local={...adapter,embed:async(_text,{purpose})=>{if(purpose==='query')queries++;return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'both',text:'garden notes'},{id:'semantic',text:'unrelated'}]});
+  await assert.rejects(index.search('garden',{matchMode:'invalid'}),/match mode/);assert.equal(queries,0);
+  assert.deepEqual((await index.search('garden',{matchMode:'both'})).map(item=>item.id),['both']);
+  assert.deepEqual((await index.search('garden')).map(item=>item.id),['both','semantic']);index.dispose();
+});

@@ -10,15 +10,17 @@ function vector(value,dimension){
 function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
-export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,minSemanticScore=0,minKeywordCoverage=0,includeDetails=false,signal}={}){
+export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,minSemanticScore=0,minKeywordCoverage=0,matchMode='either',includeDetails=false,signal}={}){
   if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid retrieval request');
   if(typeof includeDetails!=='boolean')throw new Error('Invalid retrieval detail option');
   if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
   if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
+  if(!['either','both'].includes(matchMode))throw new Error('Invalid match mode');
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');
   if(signal?.aborted)throw new Error('Retrieval cancelled');
   const terms=tokens(query),hasEmbedding=embedding!==undefined;
   const queryNorm=hasEmbedding?vector(embedding):null;
+  if(matchMode==='both'&&!hasEmbedding)throw new Error('Both match mode requires an embedding');
   if(hasEmbedding&&(!queryNorm||typeof embeddingModel!=='string'||!embeddingModel||embeddingModel.length>256))throw new Error('Invalid query embedding');
   if(!terms.length&&!hasEmbedding)return [];
   const keyword=[],semantic=[],seen=new Set();
@@ -42,6 +44,7 @@ export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,l
   keyword.sort(order);semantic.sort(order);
   const fused=new Map();
   for(const list of [keyword,semantic])list.forEach((item,index)=>fused.set(item.id,(fused.get(item.id)||0)+1/(60+index+1)));
+  if(matchMode==='both'){const keywordIds=new Set(keyword.map(item=>item.id)),semanticIds=new Set(semantic.map(item=>item.id));for(const id of fused.keys())if(!semanticIds.has(id)||!keywordIds.has(id))fused.delete(id);}
   const ranked=[...fused].map(([id,score])=>({id,score})).sort(order).slice(0,limit);
   if(!includeDetails)return ranked;
   const keywordScores=new Map(keyword.map(item=>[item.id,item.score])),semanticScores=new Map(semantic.map(item=>[item.id,item.score]));

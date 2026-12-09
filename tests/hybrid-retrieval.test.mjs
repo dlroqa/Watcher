@@ -72,3 +72,20 @@ test('keyword coverage filters lexical candidates independently of semantic matc
   assert.ok(hybridRetrieve(base).some(item=>item.id==='partial'));
   for(const minKeywordCoverage of [-0.1,1.1,NaN,'0.5'])assert.throws(()=>hybridRetrieve({...base,minKeywordCoverage}),/coverage/);
 });
+
+test('requiring both signals filters independently qualified matches before applying the limit',()=>{
+  const docs=[
+    {id:'both',scope:'a',text:'garden report',embeddingModel:'m',embedding:[1,0]},
+    {id:'word',scope:'a',text:'garden report',embeddingModel:'m',embedding:[0,1]},
+    {id:'meaning',scope:'a',text:'unrelated',embeddingModel:'m',embedding:[1,0]},
+    {id:'partial',scope:'a',text:'garden',embeddingModel:'m',embedding:[1,0]},
+  ];
+  const base={documents:docs,scope:'a',query:'garden report',embedding:[1,0],embeddingModel:'m',includeDetails:true};
+  const either=hybridRetrieve(base),both=hybridRetrieve({...base,matchMode:'both',minKeywordCoverage:1,limit:1});
+  assert.deepEqual(both.map(item=>item.id),['both']);assert.equal(both[0].keywordCoverage,1);assert.equal(both[0].semanticSimilarity,1);
+  assert.ok(either.some(item=>item.id==='word'));assert.ok(either.some(item=>item.id==='meaning'));
+  assert.deepEqual(hybridRetrieve({...base,matchMode:'both',minKeywordCoverage:1,minSemanticScore:1}).map(item=>item.id),['both']);
+  assert.deepEqual(hybridRetrieve({...base,query:'unmatched',matchMode:'both'}),[]);
+  assert.throws(()=>hybridRetrieve({...base,matchMode:'invalid'}),/match mode/);
+  assert.throws(()=>hybridRetrieve({documents:docs,scope:'a',query:'garden',matchMode:'both'}),/requires an embedding/);
+});
