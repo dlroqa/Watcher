@@ -15,3 +15,11 @@ test('recall offers matching messages, with a fallback for title-only matches',(
   assert.equal(recallMessages(chat,['title-only'])[0].message.content,'first match');
   assert.deepEqual(recallMessages({messages:[]},['anything']),[]);
 });
+
+test('recall excerpt boundaries do not split supplementary characters',()=>{
+  const start=recallExcerpt('aa😀xneedle trailing',['needle'],6);
+  assert.equal(start.text,'xneed');assert.equal(start.before,true);assert.equal(start.after,true);assert.equal(start.text.isWellFormed(),true);
+  const end=recallExcerpt('aaaaa😀tail',['missing'],6);
+  assert.equal(end.text,'aaaaa');assert.equal(end.before,false);assert.equal(end.after,true);assert.equal(end.text.isWellFormed(),true);
+  const full=recallExcerpt('hello😀',['hello']);assert.equal(full.text,'hello😀');assert.equal(full.after,false);
+});

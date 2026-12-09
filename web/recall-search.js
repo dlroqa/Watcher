@@ -3,8 +3,13 @@ export function recallExcerpt(content,terms,limit=1200){
   const lower=content.toLocaleLowerCase();
   const positions=terms.map(term=>lower.indexOf(term)).filter(position=>position>=0);
   const first=positions.length?Math.min(...positions):0;
-  const start=Math.max(0,Math.min(first-Math.floor(limit/3),content.length-limit));
-  const end=Math.min(content.length,start+limit);
+  let start=Math.max(0,Math.min(first-Math.floor(limit/3),content.length-limit));
+  let end=Math.min(content.length,start+limit);
+  // Never cut between the two UTF-16 code units of a supplementary character.
+  const split=position=>position>0&&position<content.length&&content.charCodeAt(position-1)>=0xd800&&content.charCodeAt(position-1)<=0xdbff&&content.charCodeAt(position)>=0xdc00&&content.charCodeAt(position)<=0xdfff;
+  if(split(start))start++;
+  if(split(end))end--;
+  if(end<start)end=start;
   return {text:content.slice(start,end),before:start>0,after:end<content.length};
 }
 
