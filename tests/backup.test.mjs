@@ -4,6 +4,7 @@ import {mkdtempSync,rmSync,writeFileSync,readFileSync,statSync,chmodSync} from '
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
 import {openDatabase} from '../server/database.mjs';
 import {backupDatabase,restoreDatabase} from '../server/backup.mjs';
 import {encryptCredential,decryptCredential} from '../server/secrets.mjs';
@@ -49,4 +50,20 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     assert.throws(()=>restoreDatabase(invalid,join(dir,'bad-output.sqlite')));
     assert.equal(readFileSync(invalid,'utf8'),'not sqlite');
   } finally {db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('restore rejects an integrity-clean snapshot with orphaned foreign keys',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-backup-orphans-')),source=join(dir,'source.sqlite'),snapshot=join(dir,'snapshot.sqlite'),destination=join(dir,'destination.sqlite');
+  const db=openDatabase(source);
+  try{
+    db.prepare('INSERT INTO users(id,username,password_hash,role) VALUES(?,?,?,?)').run('admin','admin','test-hash','admin');
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run('session','admin',9999999999999);
+    backupDatabase(source,snapshot);
+    const altered=new DatabaseSync(snapshot);
+    try{altered.exec("PRAGMA foreign_keys=OFF; DELETE FROM users WHERE id='admin';");assert.equal(altered.prepare('PRAGMA integrity_check').get().integrity_check,'ok');assert.ok(altered.prepare('PRAGMA foreign_key_check').get());}finally{altered.close();}
+    assert.throws(()=>restoreDatabase(snapshot,destination),/foreign-key check failed/);
+    assert.throws(()=>restoreDatabase(snapshot,destination,{invalidateAccess:true}),/foreign-key check failed/);
+    assert.throws(()=>new DatabaseSync(destination,{readOnly:true}));
+    assert.throws(()=>backupDatabase(snapshot,join(dir,'invalid-backup.sqlite')),/foreign-key check failed/);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

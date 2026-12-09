@@ -11,6 +11,8 @@ function verify(path){
     if(result.length!==1||result[0].integrity_check!=='ok') throw new Error('Database integrity check failed');
     const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','providers')").all();
     if(tables.length!==3) throw new Error('Not a Watcher database');
+    // integrity_check alone does not report orphaned foreign-key references.
+    if(db.prepare('PRAGMA foreign_key_check').get())throw new Error('Database foreign-key check failed');
   } finally {db.close();}
 }
 export function backupDatabase(source,destination){
