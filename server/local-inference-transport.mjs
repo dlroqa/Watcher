@@ -1,7 +1,7 @@
 import {request as httpRequest} from 'node:http';
 import {lstatSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute} from 'node:path';
-import {parseModelList} from './model-discovery.mjs';
+import {parseModelPage} from './model-discovery.mjs';
 
 export const MAX_LOCAL_REQUEST_BYTES=131072;
 // Reserve the largest supported output-limit field and value for browser selection.
@@ -55,7 +55,7 @@ export function createLocalInferenceTransport({socketPath,timeoutMs=30000,totalT
       if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Local discovery unavailable');}
       let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
       for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Local discovery response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
-      return parseModelList(text+decoder.decode());
+      return parseModelPage(text+decoder.decode());
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
   };
   // Internal only: no caller-selected route, destination or credential.

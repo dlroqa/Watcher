@@ -4,13 +4,14 @@ import {ProviderError} from './provider-errors.mjs';
 export function validModelId(value){return typeof value==='string'&&value.length<=200&&!!value.trim()&&!/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/.test(value);}
 
 // Model lists are untrusted metadata. They never register or enable a model.
-export function parseModelList(text){
+export function parseModelPage(text){
   let result;try{result=JSON.parse(text);}catch{throw new ProviderError('invalid_response');}
-  if(!result||!Array.isArray(result.data)||result.data.length>1000)throw new ProviderError('invalid_response');
+  if(!result||!Array.isArray(result.data)||result.data.length>1000||(result.has_more!==undefined&&typeof result.has_more!=='boolean'))throw new ProviderError('invalid_response');
   const names=new Set();
   for(const item of result.data){if(!item||!validModelId(item.id)||item.id!==item.id.trim())throw new ProviderError('invalid_response');names.add(item.id);}
-  return [...names];
+  return {models:[...names],hasMore:result.has_more??null};
 }
+export function parseModelList(text){return parseModelPage(text).models;}
 
 // A configured route must remain a path on the provider's existing origin.
 // Reject URL parsing ambiguities, query strings, fragments, and dot segments.

@@ -20,6 +20,8 @@ export function formatChatRequest({model,messages,outputLimitParameter,maxOutput
   if(outputLimitParameter!=='none')body[outputLimitParameter]=maxOutputTokens;
   return body;
 }
+// Preserve compatibility with trusted transport fixtures that return legacy lists.
+function modelPage(result){return Array.isArray(result)?{models:result,hasMore:null}:result;}
 
 // Adapters format protocol requests; the gateway owns authorization, model
 // registration, quota accounting, checks, and response limits.
@@ -33,7 +35,7 @@ export function createOpenAIProvider(transport,{discover}={}){
     async discover({endpoint,credential,authMode='bearer',signal,discoveryPath=null}){
       const target=modelDiscoveryEndpoint(endpoint,discoveryPath);
       if(!target||typeof discover!=='function')throw new ProviderError('unsupported');
-      try{return await discover(target,{credential,authMode,signal});}catch(error){throw providerFailure(signal,error);}
+      try{return modelPage(await discover(target,{credential,authMode,signal}));}catch(error){throw providerFailure(signal,error);}
     },
     async stream({endpoint,credential,authMode='bearer',model,messages,outputLimitParameter,maxOutputTokens,signal}){
       const body=formatChatRequest({model,messages,outputLimitParameter,maxOutputTokens});
@@ -48,7 +50,7 @@ export function createLocalProvider(transport){
   const formatted=createOpenAIProvider((_endpoint,{body,signal})=>transport({body,signal}));
   return Object.freeze({
     type:'local-socket',capabilities:formatted.capabilities,validateConfiguration:validateLocalDetails,
-    async discover({signal}){try{return await transport.discover({signal});}catch(error){throw providerFailure(signal,error);}},
+    async discover({signal}){try{return modelPage(await transport.discover({signal}));}catch(error){throw providerFailure(signal,error);}},
     async stream({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.stream({model,messages,outputLimitParameter,maxOutputTokens,signal});},
     async check({model,messages,outputLimitParameter,maxOutputTokens,signal}){return formatted.check({model,messages,outputLimitParameter,maxOutputTokens,signal});}
   });

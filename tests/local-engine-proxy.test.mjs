@@ -12,11 +12,11 @@ import {createLocalInferenceTransport} from '../server/local-inference-transport
 
 test('socket proxy confines traffic to approved routes and loopback engine',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-proxy-')),socket=join(dir,'engine.sock'),seen=[];
-  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen.push({method:req.method,url:req.url,authorization:req.headers.authorization,body});if(req.method==='GET'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}]}));}else{res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: [DONE]\n\n');}});
+  const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen.push({method:req.method,url:req.url,authorization:req.headers.authorization,body});if(req.method==='GET'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({data:[{id:'fixture'}],has_more:true,next:'http://127.0.0.1/forbidden'}));}else{res.writeHead(200,{'content-type':'text/event-stream'});res.end('data: [DONE]\n\n');}});
   engine.listen(0,'127.0.0.1');await once(engine,'listening');const proxy=createLocalEngineProxy({socketPath:socket,port:engine.address().port});
   try{
     await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});
-    assert.deepEqual(await transport.discover(),['fixture']);
+    assert.deepEqual(await transport.discover(),{models:['fixture'],hasMore:true});
     const response=await transport({body:{model:'fixture',stream:true}});let text='';for await(const chunk of response)text+=chunk;assert.match(text,/\[DONE\]/);
     async function denied(path,headers={}){return await new Promise((resolve,reject)=>{const req=request({socketPath:socket,path,headers},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.end();});}
     assert.equal(await denied('/private'),403);assert.equal(await denied('/v1/models?extra=1'),403);assert.equal(await denied('/v1/models',{authorization:'Bearer cloud-secret'}),403);
@@ -52,7 +52,7 @@ test('private engine requires pinned private IP and verified TLS identity',async
     assert.throws(()=>createLocalEngineProxy({socketPath:socket,port,privateTarget:{...target,serverName:'127.0.0.1'}}),/Invalid private/);
     assert.throws(()=>createLocalEngineProxy({socketPath:socket,port,privateTarget:{...target,token:'bad\u0000token'}}),/Invalid private/);
     target.address='169.254.169.254';target.serverName='untrusted.test';target.token='changed';target.ca.fill(0);dependencies.testAddress='127.0.0.2';
-    await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});assert.deepEqual(await transport.discover(),['private-model']);
+    await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});assert.deepEqual(await transport.discover(),{models:['private-model'],hasMore:null});
     assert.deepEqual(seen,{authorization:'Bearer private-fixture-token',servername:'engine.test',url:'/v1/models'});
   }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });

@@ -756,9 +756,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
     try{
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`provider.discover:${provider.id}`,Date.now());
-      const models=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal});
+      const page=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal});
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
-      return {models};
+      return page;
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
   });

@@ -401,15 +401,15 @@ test('administrator creates an account through the interface',async({page},testI
   await page.route('**/api/admin/providers/*/discover',malformedModels);await localCard.getByRole('button',{name:'Discover models'}).click();
   await expect(localCard.getByRole('alert')).toContainText('invalid model list');await expect(localCard.getByRole('alert')).not.toContainText('private upstream details');
   await page.unroute('**/api/admin/providers/*/discover',malformedModels);
-  const manyModels=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:Array.from({length:76},(_,i)=>`catalog-${String(i).padStart(3,'0')}`)})});
+  const manyModels=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:Array.from({length:76},(_,i)=>`catalog-${String(i).padStart(3,'0')}`),hasMore:true})});
   await page.route('**/api/admin/providers/*/discover',manyModels);await localCard.getByRole('button',{name:'Discover models'}).click();
-  await expect(localCard.getByText('Showing 25 of 76 matching models.')).toBeVisible();
+  await expect(localCard.getByText('Showing 25 of 76 matching models.')).toBeVisible();await expect(localCard.getByText('The provider reports more models. Only the first page is shown; add other models manually.')).toBeVisible();
   await localCard.getByRole('button',{name:'Show more discovered models'}).click();await expect(localCard.getByText('Showing 50 of 76 matching models.')).toBeVisible();
   const filter=localCard.getByLabel(`Filter discovered models for ${name}`);await filter.fill('CATALOG-075');
   await expect(localCard.getByText('Showing 1 of 1 matching models.')).toBeVisible();await expect(localCard.getByRole('button',{name:'Add discovered model catalog-075'})).toBeVisible();
   await filter.fill('no-such-model');await expect(localCard.getByText('No discovered models match this filter.')).toBeVisible();
   await page.unroute('**/api/admin/providers/*/discover',manyModels);
-  await localCard.getByRole('button',{name:'Discover models'}).click();await expect(filter).toHaveValue('');
+  await localCard.getByRole('button',{name:'Discover models'}).click();await expect(filter).toHaveValue('');await expect(localCard.getByText('The provider reports more models. Only the first page is shown; add other models manually.')).toHaveCount(0);
   await expect(localCard.getByRole('button',{name:'Add discovered model fixture-local'})).toBeDisabled();
   const addDiscovered=localCard.getByRole('button',{name:'Add discovered model discovered-local'});
   await expect(addDiscovered).toBeEnabled();await addDiscovered.click();

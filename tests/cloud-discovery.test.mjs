@@ -4,11 +4,11 @@ import {randomBytes} from 'node:crypto';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
-import {modelDiscoveryEndpoint,parseModelList,validDiscoveryPath} from '../server/model-discovery.mjs';
+import {modelDiscoveryEndpoint,parseModelList,parseModelPage,validDiscoveryPath} from '../server/model-discovery.mjs';
 
 test('cloud discovery is administrator initiated and scoped to the configured origin',async()=>{
   const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
-  let seen;const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async(endpoint,options)=>{seen={endpoint,...options};return ['fixture'];}});
+  let seen;const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async(endpoint,options)=>{seen={endpoint,...options};return parseModelPage(JSON.stringify({data:[{id:'fixture'}],has_more:true,next:'https://private.invalid/secret'}));}});
   try{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id);
@@ -17,7 +17,7 @@ test('cloud discovery is administrator initiated and scoped to the configured or
     assert.equal((await app.inject({method:'POST',url,headers:uh})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url,headers:ah})).statusCode,503);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
-    const response=await app.inject({method:'POST',url,headers:ah});assert.equal(response.statusCode,200);assert.deepEqual(response.json().models,['fixture']);
+    const response=await app.inject({method:'POST',url,headers:ah});assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{models:['fixture'],hasMore:true});assert.ok(!response.body.includes('private.invalid'));
     assert.equal(seen.endpoint,'https://example.com/v1/models');assert.equal(seen.credential,'private-key');assert.ok(!response.body.includes('private-key'));
     assert.equal(db.prepare('SELECT count(*) AS n FROM models WHERE provider_id=?').get(id).n,0);
     assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);

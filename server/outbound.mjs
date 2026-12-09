@@ -1,7 +1,7 @@
 import {lookup} from 'node:dns/promises';
 import {isIP,BlockList} from 'node:net';
 import {request as httpsRequest} from 'node:https';
-import {parseModelList} from './model-discovery.mjs';
+import {parseModelPage} from './model-discovery.mjs';
 import {validHeaderCredential} from './header-credential.mjs';
 
 // An intentionally conservative IPv4-only policy; IPv6-only providers are not yet supported.
@@ -44,7 +44,7 @@ export async function openProviderModels(endpoint,{credential,authMode='bearer',
     if(response.statusCode<200||response.statusCode>=300||!/^application\/json(?:\s*;|$)/i.test(response.headers['content-type']||'')){response.destroy();throw new Error('Discovery unavailable');}
     let count=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
     for await(const chunk of response){count+=chunk.length;if(count>262144){response.destroy();throw new Error('Discovery response exceeds limit');}text+=decoder.decode(chunk,{stream:true});}
-    return parseModelList(text+decoder.decode());
+    return parseModelPage(text+decoder.decode());
   }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
 }
 

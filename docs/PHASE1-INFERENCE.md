@@ -23,3 +23,5 @@ Schema versions 13–15 add local-provider and lease records, declared capabilit
 ## Remaining release validation
 
 No real cloud provider, private deployment or production VPS has been validated by these checks. Cloud compatibility varies, real-engine results are not universal, and the proxy and gateway require deployment-specific security review. The [release gate](RELEASE-GATE.md) remains open; Phase 1 implementation and passing CI do not approve public deployment.
+
+Model discovery displays one bounded response page. When the provider returns a boolean `has_more`, Watcher reports whether more pages are indicated; if the field is absent, completeness is unknown. Other pagination conventions may not be detected. Watcher does not follow provider-supplied cursors or URLs, and administrators can manually register models absent from the page.
