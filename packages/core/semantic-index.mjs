@@ -16,8 +16,8 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
   if(typeof scope!=='string'||!scope||scope.length>256||!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||!adapter||typeof adapter.model!=='string'||!adapter.model||adapter.model.length>256||!Number.isInteger(adapter.dimensions)||adapter.dimensions<1||adapter.dimensions>MAX_DIMENSIONS||typeof adapter.embed!=='function')throw new Error('Invalid semantic index configuration');
   const model=adapter.model,dimensions=adapter.dimensions,embed=adapter.embed.bind(adapter),ids=new Set(),snapshot=[];
   for(const doc of documents){if(!doc||typeof doc.id!=='string'||!doc.id||doc.id.length>256||ids.has(doc.id)||typeof doc.text!=='string'||!doc.text||doc.text.length>MAX_TEXT)throw new Error('Invalid semantic document');ids.add(doc.id);snapshot.push({id:doc.id,text:doc.text});}
-  const indexed=[];
-  for(const doc of snapshot){checkSignal(signal);const embedding=checkVector(await embed(doc.text,{purpose:'document',signal}),dimensions);checkSignal(signal);indexed.push({...doc,scope,embeddingModel:model,embedding});}
+  checkSignal(signal);const indexed=[];
+  for(const doc of snapshot){checkSignal(signal);const result=await embed(doc.text,{purpose:'document',signal});checkSignal(signal);const embedding=checkVector(result,dimensions);checkSignal(signal);indexed.push({...doc,scope,embeddingModel:model,embedding});}
   let disposed=false,busy=false,activeSearch=null;
   return {
     get size(){return indexed.length;},
@@ -36,7 +36,9 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
       const controller=new AbortController(),cancel=()=>controller.abort();activeSearch=controller;
       searchSignal?.addEventListener('abort',cancel,{once:true});
       try{
-        const embedding=checkVector(await embed(query,{purpose:'query',signal:controller.signal}),dimensions);
+        const result=await embed(query,{purpose:'query',signal:controller.signal});
+        if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
+        const embedding=checkVector(result,dimensions);
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
         return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,matchMode,includeDetails,signal:controller.signal});
       }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}

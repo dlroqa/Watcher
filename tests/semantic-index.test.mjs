@@ -34,6 +34,22 @@ test('disposing or cancelling during embedding discards the pending result',asyn
 });
 
 
+test('cancelled embeddings are discarded before their vectors are inspected',async()=>{
+  let start,release,reads=0;const ready=new Promise(resolve=>{start=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const vector=[1,0];Object.defineProperty(vector,0,{get(){reads++;return 1;}});
+  const controller=new AbortController(),pending=buildSemanticIndex({scope:'a',documents:[{id:'x',text:'private'}],signal:controller.signal,adapter:{...adapter,embed:async()=>{start();await gate;return vector;}}});
+  await ready;controller.abort();release();await assert.rejects(pending,/cancelled/);assert.equal(reads,0);
+  let startQuery,releaseQuery;const queryReady=new Promise(resolve=>{startQuery=resolve;}),queryGate=new Promise(resolve=>{releaseQuery=resolve;});
+  const index=await buildSemanticIndex({scope:'a',documents:[{id:'x',text:'private'}],adapter:{...adapter,embed:async(_text,{purpose})=>{if(purpose==='document')return [1,0];startQuery();await queryGate;return vector;}}});
+  const query=index.search('private');await queryReady;index.dispose();releaseQuery();await assert.rejects(query,/disposed/);assert.equal(reads,0);
+});
+
+test('cancellation while validating documents prevents an empty index from being returned',async()=>{
+  const controller=new AbortController(),documents=[];
+  const config={scope:'a',documents,signal:controller.signal,adapter:{get model(){controller.abort();return 'fixture-v1';},dimensions:2,embed:async()=>[1,0]}};
+  await assert.rejects(buildSemanticIndex(config),/cancelled/);
+});
+
 test('disposing an index signals the in-flight query adapter to stop',async()=>{
   let started,received;const ready=new Promise(resolve=>{started=resolve;});
   const local={...adapter,embed:async(_text,{purpose,signal})=>{
