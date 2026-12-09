@@ -21,6 +21,8 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     db.prepare('INSERT INTO mcp_connections(id,name,endpoint,credential_ciphertext) VALUES(?,?,?,?)').run('mcp','Fixture','https://example.com/mcp',encryptCredential('secret','mcp:mcp',key));
     db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('mcp','user','admin',1);
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run('session','user',9999999999999);
+    db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run('ticket','user','session','mcp','context',9999999999999);
+    db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run('orphan-ticket','user','missing-session','mcp','context',9999999999999);
     db.prepare('INSERT INTO invitations VALUES(?,?,?,?,NULL)').run('invite','token','admin',9999999999999);
     backupDatabase(source,snapshot);
     assert.equal(statSync(snapshot).mode&0o777,0o600);
@@ -35,6 +37,7 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
       assert.equal(decryptCredential(credential,'mcp:mcp',key),'secret');
       assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=? AND user_id=?').get('mcp','user').n,1);
       assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM sessions').get().n,1);
+      assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,2);
     } finally {restoredDb.close();}
     const safe=join(dir,'safe.sqlite');
     const command=spawnSync(process.execPath,['server/backup.mjs','restore',snapshot,safe,'--invalidate-access'],{encoding:'utf8'});
@@ -42,6 +45,7 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     const safeDb=openDatabase(safe);
     try{
       assert.equal(safeDb.prepare('SELECT count(*) AS n FROM sessions').get().n,0);
+      assert.equal(safeDb.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,0);
       assert.equal(safeDb.prepare('SELECT expires_at FROM invitations WHERE id=?').get('invite').expires_at,0);
       assert.equal(safeDb.prepare('SELECT count(*) AS n FROM mcp_grants').get().n,1);
     }finally{safeDb.close();}
@@ -66,4 +70,16 @@ test('restore rejects an integrity-clean snapshot with orphaned foreign keys',()
     assert.throws(()=>new DatabaseSync(destination,{readOnly:true}));
     assert.throws(()=>backupDatabase(snapshot,join(dir,'invalid-backup.sqlite')),/foreign-key check failed/);
   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('access invalidation supports snapshots predating MCP approvals',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-old-restore-')),source=join(dir,'old.sqlite'),destination=join(dir,'restored.sqlite');
+  try{
+    const old=new DatabaseSync(source);
+    try{old.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY); INSERT INTO schema_migrations VALUES(1); CREATE TABLE users(id TEXT PRIMARY KEY); INSERT INTO users VALUES('user'); CREATE TABLE providers(id TEXT PRIMARY KEY); CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),expires_at INTEGER); INSERT INTO sessions VALUES('token','user',9999999999999);");}finally{old.close();}
+    restoreDatabase(source,destination,{invalidateAccess:true});
+    const restored=new DatabaseSync(destination,{readOnly:true});try{assert.equal(restored.prepare('SELECT count(*) AS n FROM sessions').get().n,0);assert.equal(restored.prepare('SELECT count(*) AS n FROM users').get().n,1);}finally{restored.close();}
+    const incomplete=new DatabaseSync(source);try{incomplete.exec('INSERT INTO schema_migrations VALUES(23)');}finally{incomplete.close();}
+    assert.throws(()=>restoreDatabase(source,join(dir,'invalid.sqlite'),{invalidateAccess:true}),/MCP approval table is missing/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -49,9 +49,11 @@ export function restoreDatabase(source,destination,{invalidateAccess=false}={}){
       assertSupportedSchema(db);
       const version=db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version;
       const hasInvitations=!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invitations'").get();
+      const hasApprovals=!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_approvals'").get();
       if(version===CURRENT_SCHEMA_VERSION&&!hasInvitations)throw new Error('Invitation table is missing');
+      if(version>=23&&!hasApprovals)throw new Error('MCP approval table is missing');
       db.exec('BEGIN IMMEDIATE');
-      try{db.exec('DELETE FROM sessions');if(hasInvitations)db.exec('UPDATE invitations SET expires_at=0 WHERE used_at IS NULL');db.exec('COMMIT');}
+      try{if(hasApprovals)db.exec('DELETE FROM mcp_approvals');db.exec('DELETE FROM sessions');if(hasInvitations)db.exec('UPDATE invitations SET expires_at=0 WHERE used_at IS NULL');db.exec('COMMIT');}
       catch(error){db.exec('ROLLBACK');throw error;}
     }finally{db.close();}
     verify(destination);
