@@ -74,10 +74,15 @@ try{
     }
   }finally{heldout.dispose();}
   const heldoutVectors=heldoutDocuments.map(doc=>({...doc,scope:admin.id,embeddingModel:adapter.model,embedding:vectors.get(`document:${doc.text}`)}));
-  function heldoutRank(text,minSemanticScore,minKeywordCoverage=0){return hybridRetrieve({scope:admin.id,documents:heldoutVectors,query:text,embedding:vectors.get(`query:${text}`),embeddingModel:adapter.model,minSemanticScore,minKeywordCoverage});}
+  function heldoutRank(text,minSemanticScore,minKeywordCoverage=0,matchMode='either'){return hybridRetrieve({scope:admin.id,documents:heldoutVectors,query:text,embedding:vectors.get(`query:${text}`),embeddingModel:adapter.model,minSemanticScore,minKeywordCoverage,matchMode});}
   const heldoutCutoffs=[0.5,0.6,0.7].map(threshold=>({threshold,correctTop1:heldoutQueries.filter(query=>heldoutRank(query.text,threshold)[0]?.id===query.relevant).length,answerable:heldoutQueries.length,noAnswerWithResult:heldoutNoAnswerQueries.filter(query=>heldoutRank(query,threshold).length>0).length,noAnswer:heldoutNoAnswerQueries.length}));
   const heldoutCoverage=[0,0.5,0.75,1].map(coverage=>({minSemanticScore:0.6,minKeywordCoverage:coverage,correctTop1:heldoutQueries.filter(query=>heldoutRank(query.text,0.6,coverage)[0]?.id===query.relevant).length,answerable:heldoutQueries.length,noAnswerWithResult:heldoutNoAnswerQueries.filter(query=>heldoutRank(query,0.6,coverage).length>0).length,noAnswer:heldoutNoAnswerQueries.length}));
-  console.log('Held-out synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(heldoutHybrid),keyword:scoreRanks(heldoutKeyword),noAnswer:{cases:heldoutNoAnswerQueries.length,hybridWithResults:heldoutHybridNoAnswer,keywordWithResults:heldoutKeywordNoAnswer},hybridCutoffs:heldoutCutoffs,hybridCoverage:heldoutCoverage}));
+  const matchModes=[{minSemanticScore:0,minKeywordCoverage:0},{minSemanticScore:0.6,minKeywordCoverage:0.5}].flatMap(({minSemanticScore,minKeywordCoverage})=>['either','both'].map(matchMode=>{
+    const rank=text=>heldoutRank(text,minSemanticScore,minKeywordCoverage,matchMode);
+    const answerRanks=heldoutQueries.map(query=>rank(query.text).findIndex(result=>result.id===query.relevant)+1);
+    return {matchMode,minSemanticScore,minKeywordCoverage,answerable:scoreRanks(answerRanks),answerableWithNoResult:heldoutQueries.filter(query=>rank(query.text).length===0).length,noAnswerWithResult:heldoutNoAnswerQueries.filter(query=>rank(query).length>0).length,noAnswerCases:heldoutNoAnswerQueries.length};
+  }));
+  console.log('Held-out synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(heldoutHybrid),keyword:scoreRanks(heldoutKeyword),noAnswer:{cases:heldoutNoAnswerQueries.length,hybridWithResults:heldoutHybridNoAnswer,keywordWithResults:heldoutKeywordNoAnswer},hybridCutoffs:heldoutCutoffs,hybridCoverage:heldoutCoverage,matchModes}));
   assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length+heldoutDocuments.length+heldoutQueries.length+heldoutNoAnswerQueries.length);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
