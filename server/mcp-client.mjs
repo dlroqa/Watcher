@@ -21,8 +21,9 @@ export function createMcpClient(transport){
     return response.result;
   }
   function requireReady(){if(closed)throw new Error('MCP client closed');if(!ready)throw new Error('MCP client is not initialized');if(!toolsEnabled)throw new Error('MCP server does not support tools');}
+  async function close(){if(!closed){closed=true;ready=false;lifecycle.abort();closePromise=Promise.resolve().then(()=>transport.close?.());}await closePromise;}
   return {
-    async close(){if(!closed){closed=true;ready=false;lifecycle.abort();closePromise=Promise.resolve().then(()=>transport.close?.());}await closePromise;},
+    close,
     async initialize(signal){
       if(closed)throw new Error('MCP client closed');
       if(ready||initializing)throw new Error('MCP client already initialized or initializing');
@@ -34,6 +35,11 @@ export function createMcpClient(transport){
         await transport.notify({jsonrpc:'2.0',method:'notifications/initialized'},{signal:active,protocolVersion:negotiatedVersion});
         checkActive(active);
         toolsEnabled=object(result.capabilities.tools);ready=true;
+      }catch(error){
+        // A failed handshake can already have created a remote session. Close
+        // once and preserve the original error even if cleanup also fails.
+        try{await close();}catch{}
+        throw error;
       }finally{initializing=false;}
     },
     async listTools(signal){

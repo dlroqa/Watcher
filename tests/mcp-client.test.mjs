@@ -94,3 +94,14 @@ test('closing during initialized notification prevents the client becoming ready
   const client=createMcpClient({request:async(message)=>({jsonrpc:'2.0',id:message.id,result:initialization}),notify:async(_message,options)=>{signal=options.signal;started();await gate;}});
   const pending=client.initialize();await ready;await client.close();assert.equal(signal.aborted,true);release();await assert.rejects(pending,/closed|cancelled/);await assert.rejects(client.listTools(),/closed/);
 });
+
+test('failed MCP initialization closes once and cannot reuse a possibly created session',async()=>{
+  for(const phase of ['request','negotiation','notification']){
+    let requests=0,notifications=0,closes=0;
+    const transport={request:async(message)=>{requests++;if(phase==='request')throw new Error('request failed');return {jsonrpc:'2.0',id:message.id,result:phase==='negotiation'?{...initialization,protocolVersion:'invalid'}:initialization};},notify:async()=>{notifications++;if(phase==='notification')throw new Error('notification failed');},close:async()=>{closes++;throw new Error('cleanup failed');}};
+    const client=createMcpClient(transport);
+    await assert.rejects(client.initialize(),error=>/request failed|Unsupported|notification failed/.test(error.message)&&!error.message.includes('cleanup'));
+    assert.equal(closes,1);await assert.rejects(client.initialize(),/closed/);assert.equal(requests,1);
+    assert.equal(notifications,phase==='notification'?1:0);await assert.rejects(client.close(),/cleanup failed/);assert.equal(closes,1);
+  }
+});
