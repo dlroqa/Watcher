@@ -1,8 +1,11 @@
 import {DatabaseSync} from 'node:sqlite';
-import {openSync,closeSync,existsSync,readSync,writeSync} from 'node:fs';
+import {openSync,closeSync,existsSync,lstatSync,readSync,writeSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {assertSupportedSchema,CURRENT_SCHEMA_VERSION} from './database.mjs';
+
+function entryExists(path){try{lstatSync(path);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}}
+function checkDestinationSidecars(path){if(['-wal','-shm','-journal'].some(suffix=>entryExists(path+suffix)))throw new Error('Destination has SQLite sidecar files');}
 
 function verify(path){
   const db=new DatabaseSync(path,{readOnly:true});
@@ -18,6 +21,7 @@ function verify(path){
 export function backupDatabase(source,destination){
   source=resolve(source);destination=resolve(destination);
   if(!existsSync(source)) throw new Error('Source database does not exist');
+  checkDestinationSidecars(destination);
   const db=new DatabaseSync(source,{readOnly:true});
   try {
     // Reserve a private output file; VACUUM INTO accepts an existing empty file.
@@ -30,8 +34,8 @@ export function restoreDatabase(source,destination,{invalidateAccess=false}={}){
   if(typeof invalidateAccess!=='boolean')throw new Error('Invalid restore option');
   source=resolve(source);destination=resolve(destination);
   if(!existsSync(source)) throw new Error('Backup does not exist');
-  if(existsSync(source+'-wal')||existsSync(source+'-journal')) throw new Error('Backup must be a standalone snapshot without journal files');
-  if(existsSync(destination+'-wal')||existsSync(destination+'-shm')||existsSync(destination+'-journal')) throw new Error('Destination has SQLite sidecar files');
+  if(entryExists(source+'-wal')||entryExists(source+'-journal')) throw new Error('Backup must be a standalone snapshot without journal files');
+  checkDestinationSidecars(destination);
   verify(source);
   // Create privately before writing any sensitive bytes, regardless of source mode or umask.
   const input=openSync(source,'r');let output;

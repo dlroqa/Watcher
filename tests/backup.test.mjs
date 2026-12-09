@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,writeFileSync,readFileSync,statSync,chmodSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,readFileSync,statSync,chmodSync,existsSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -54,6 +54,21 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     assert.throws(()=>restoreDatabase(invalid,join(dir,'bad-output.sqlite')));
     assert.equal(readFileSync(invalid,'utf8'),'not sqlite');
   } finally {db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('backup and restore reject destination sidecars, including dangling symlinks',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-backup-sidecars-')),source=join(dir,'source.sqlite'),snapshot=join(dir,'snapshot.sqlite');const db=openDatabase(source);
+  try{
+    backupDatabase(source,snapshot);
+    for(const suffix of ['-wal','-shm','-journal'])for(const symlink of [false,true]){
+      const target=join(dir,`destination-${suffix.slice(1)}-${symlink}.sqlite`),sidecar=target+suffix;
+      if(symlink)symlinkSync(join(dir,'missing-target'),sidecar);else writeFileSync(sidecar,'fixture');
+      assert.throws(()=>backupDatabase(source,target),/sidecar/);assert.throws(()=>restoreDatabase(snapshot,target),/sidecar/);
+      assert.equal(existsSync(target),false);if(!symlink)assert.equal(readFileSync(sidecar,'utf8'),'fixture');
+    }
+    const dangling=join(dir,'dangling.sqlite');backupDatabase(source,dangling);symlinkSync(join(dir,'missing-target'),dangling+'-wal');
+    assert.throws(()=>restoreDatabase(dangling,join(dir,'unused.sqlite')),/standalone snapshot/);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test('restore rejects an integrity-clean snapshot with orphaned foreign keys',()=>{
