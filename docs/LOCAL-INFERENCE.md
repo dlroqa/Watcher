@@ -29,3 +29,5 @@ The optional `local-engine-smoke` GitHub Actions job runs only for an Alpha-bran
 [GitHub Actions run #149](https://github.com/dlroqa/Watcher/actions/runs/47597947836) passed discovery and a synthetic streaming check using llama.cpp `server-b13004` and Ollama `0.40.21` with the same checksum-pinned SmolLM2 135M test model. This is evidence for those versions and that model in the CI environment, not for arbitrary engines, models or future releases.
 
 The socket proxy independently allows at most two active operations per proxy process, including discovery and embeddings, and rejects excess requests rather than queuing them. Capacity is held until the client response finishes or disconnects. This is an additional local resource limit, not a distributed quota or a replacement for the gateway’s database-backed leases.
+
+The proxy concurrency regression covers both successful completion and client disconnect; disconnect also signals the upstream request to stop. The engine may still have processed the request before receiving cancellation.

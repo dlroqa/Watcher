@@ -41,6 +41,19 @@ test('proxy bounds concurrent socket operations and releases capacity after comp
   }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 
+test('client disconnect releases proxy capacity and cancels the upstream request',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-proxy-disconnect-')),socket=join(dir,'engine.sock');let entered,firstEntered,closed,calls=0,held;
+  const firstReady=new Promise(resolve=>{firstEntered=resolve;}),ready=new Promise(resolve=>{entered=resolve;}),upstreamClosed=new Promise(resolve=>{closed=resolve;});
+  const engine=createServer((_req,res)=>{calls++;if(calls===1){res.once('close',closed);firstEntered();return;}if(calls===2){held=res;entered();return;}res.writeHead(200,{'content-type':'application/json'});res.end('{"data":[]}');});
+  engine.listen(0,'127.0.0.1');await once(engine,'listening');const proxy=createLocalEngineProxy({socketPath:socket,port:engine.address().port});
+  const call=()=>new Promise((resolve,reject)=>{const req=request({socketPath:socket,path:'/v1/models'},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',reject);req.end();});
+  try{
+    await proxy.listen();const cancelled=request({socketPath:socket,path:'/v1/models'});cancelled.on('error',()=>{});cancelled.end();await firstReady;const second=call();await ready;
+    assert.equal(await call(),429);cancelled.destroy();await upstreamClosed;assert.equal(await call(),200);assert.equal(calls,3);
+    held.writeHead(200,{'content-type':'application/json'});held.end('{"data":[]}');assert.equal(await second,200);
+  }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
+
 test('opt-in embeddings use only the fixed socket route with bounded validated output',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-embedding-proxy-')),socket=join(dir,'engine.sock'),seen=[];let calls=0;
   const engine=createServer(async(req,res)=>{let body='';for await(const chunk of req)body+=chunk;seen.push({url:req.url,headers:req.headers,body:JSON.parse(body)});res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(++calls===1?{data:[{index:0,embedding:[0.25,0.5]}]}:{data:[{index:0,embedding:[0,0]}]}));});
