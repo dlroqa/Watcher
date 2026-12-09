@@ -35,3 +35,5 @@ MCP review displays bidirectional formatting controls as visible code-point mark
 Administrators can select exact tool names from an explicitly checked connection when editing either policy, or enter names manually. The list reflects only the last check, is unverified and may change; changing the saved credential clears it. Selecting names changes the draft until the policy is saved and does not approve tool execution.
 
 The MCP screen displays the current account’s counted tool-call attempts and daily limit, refreshing after a call, on window focus, at the next UTC reset, or on request. Discovery and requests rejected before accounting are excluded; failed attempts reaching accounting still count. The snapshot cannot reserve quota or account for concurrent calls.
+
+The manual MCP screen keeps the arguments editor disabled during a pending discovery or call and shows the reviewed arguments alongside a completed result. Changing the arguments or selecting another tool clears that result and its argument display. This is a browser aid for review, not proof of what the remote service did; a stopped or failed call can still have side effects.

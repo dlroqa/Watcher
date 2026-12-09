@@ -499,6 +499,7 @@ test('administrator creates an account through the interface',async({page},testI
   expect(dialog.message()).toContain('before⟦U+202E⟧after');await dialog.accept();await clicking;
   expect((await sentCall).postDataJSON().arguments.bidi).toBe(rawArgument);
   await expect(page.locator('.mcp-result').last()).toContainText('fixture ⟦U+202E⟧result');
+  await page.getByText('Arguments used for this call').click();await expect(page.locator('details').filter({hasText:'Arguments used for this call'})).toContainText('before⟦U+202E⟧after');
   await expect(page.getByText('This excerpt contains directional controls. They will remain in the chat draft if added.')).toBeVisible();
   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Add result to chat draft'}).click();
   await expect(page.getByRole('heading',{name:'MCP connections'})).toBeVisible();
@@ -514,8 +515,10 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByLabel('Tool arguments').fill('{"wait":true}');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Review and run'}).click();
+  await expect(page.getByLabel('Tool arguments')).toBeDisabled();
   await page.getByRole('button',{name:'Stop MCP request'}).click();
   await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');
+  await expect(page.getByLabel('Tool arguments')).toBeEnabled();
   await page.getByLabel('Tool arguments').fill('{"fail":true}');
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByRole('heading',{name:'Tool error'})).toBeVisible();
