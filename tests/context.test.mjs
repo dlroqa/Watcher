@@ -25,6 +25,12 @@ test('context marks incomplete assistant responses without mutating saved messag
   assert.equal(oversized.omitted,1);assert.equal(oversized.messages.length,1);
 });
 
+test('recorded model selections remain local and are omitted from inference context',()=>{
+  const history=[{role:'assistant',content:'answer',selectedModel:{provider:'local',modelId:'fixture',revision:'v2'}},{role:'user',content:'next'}];
+  assert.deepEqual(selectContext(history).messages,[{role:'assistant',content:'answer'},{role:'user',content:'next'}]);
+  assert.equal(history[0].selectedModel.revision,'v2');
+});
+
 test('model context limits select a bounded suffix and reject oversized latest messages',()=>{
   const history=[{role:'user',content:'old'},{role:'assistant',content:'previous'},{role:'user',content:'latest'}];
   const result=selectContext(history,{maxMessages:2,maxJsonChars:256});assert.deepEqual(result.messages,history.slice(1));assert.equal(result.omitted,1);assert.equal(history.length,3);

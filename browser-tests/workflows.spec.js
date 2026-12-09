@@ -219,6 +219,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Message',{exact:true}).fill('A browser test question');
   await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
   await expect(page.getByRole('button',{name:'Save message 1 to encrypted memories'})).toBeEnabled();
   await page.getByRole('button',{name:'Save message 1 to encrypted memories'}).click();
   await expect(page.getByRole('status')).toContainText('The selected conversation text is a draft');
@@ -244,6 +245,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const unavailableModels=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})});
   await page.route('**/api/models',unavailableModels);await page.reload();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Could not load models');
   await expect(page.getByLabel('Model',{exact:true})).toHaveValue('');
   await page.unroute('**/api/models',unavailableModels);await page.getByRole('button',{name:'Refresh models'}).click();
@@ -253,6 +255,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const download=await downloadPromise;expect(download.suggestedFilename()).toBe('watcher-conversations.json');
   const stream=await download.createReadStream();let content='';for await(const chunk of stream)content+=chunk;
   expect(JSON.parse(content).conversations[0].messages[1].content).toBe('Hello from Watcher');
+  expect(JSON.parse(content).conversations[0].messages[1].selectedModel).toEqual({provider:'Test provider',modelId:'test-model',revision:'chat-v2'});
   await page.getByLabel('Message',{exact:true}).fill('Existing draft');
   await page.getByRole('button',{name:'Recall from conversations'}).click();
   await page.getByLabel('Recall keywords').fill('browser question');
@@ -263,6 +266,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const limited=route=>route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"choices":[{"delta":{"content":"Partial from limit"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'});
   await page.route('**/api/chat/completions',limited);await page.getByLabel('Message',{exact:true}).fill('Limited example');await page.getByRole('button',{name:'Send'}).click();
   await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();await expect(page.getByRole('alert')).toContainText('output limit');
+  await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',limited);await page.reload();await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByRole('button',{name:'New conversation'}).click();
   await page.getByLabel('Message',{exact:true}).fill('Refusal example');await page.getByRole('button',{name:'Send'}).click();
@@ -328,6 +332,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('Search conversations').clear();
   await page.getByRole('button',{name:'A browser test question'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
   await page.getByLabel('Import conversation file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{bad')});
   await expect(page.getByRole('alert')).toContainText('Import failed');
   page.once('dialog',dialog=>dialog.dismiss());
