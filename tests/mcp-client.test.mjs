@@ -24,6 +24,13 @@ test('MCP lifecycle negotiates capabilities, discovers paginated tools and calls
   assert.equal(calls[2].options.protocolVersion,'2025-11-25');
 });
 
+test('MCP negotiates the supported earlier version for notification and tool requests',async()=>{
+  const {client,calls}=fixture(message=>message.method==='initialize'?{...initialization,protocolVersion:'2025-06-18'}:message.method==='tools/list'?{tools:[]}:{content:[]});
+  await client.initialize();await client.listTools();await client.callTool('fixture',{});
+  assert.equal(calls[0].message.params.protocolVersion,'2025-11-25');
+  assert.deepEqual(calls.slice(1).map(call=>call.options.protocolVersion),['2025-06-18','2025-06-18','2025-06-18']);await client.close();
+});
+
 test('MCP rejects unsupported negotiation, absent capabilities, repeated cursors and malformed replies',async()=>{
   const bad=fixture(()=>({...initialization,protocolVersion:'unknown'}));
   await assert.rejects(bad.client.initialize(),/Unsupported/);

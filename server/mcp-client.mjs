@@ -1,18 +1,19 @@
 // Protocol layer only: the caller must provide a bounded, authenticated transport.
 // This module does not authorize users or enable remote connector execution.
 const VERSION='2025-11-25';
+const SUPPORTED_VERSIONS=new Set([VERSION,'2025-06-18']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 
 export function createMcpClient(transport){
   if(typeof transport?.request!=='function'||typeof transport?.notify!=='function')throw new Error('Invalid MCP transport');
-  let ready=false,initializing=false,nextId=1,toolsEnabled=false,closed=false,closePromise;
+  let ready=false,initializing=false,nextId=1,toolsEnabled=false,closed=false,closePromise,negotiatedVersion;
   const lifecycle=new AbortController();
   function effectiveSignal(signal){if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid MCP cancellation signal');return signal?AbortSignal.any([signal,lifecycle.signal]):lifecycle.signal;}
   function checkActive(signal){if(closed||signal.aborted)throw new Error('MCP client closed or request cancelled');}
   async function request(method,params,signal){
     const active=effectiveSignal(signal);checkActive(active);
     const id=nextId++;
-    const response=await transport.request({jsonrpc:'2.0',id,method,params},{signal:active,protocolVersion:method==='initialize'?undefined:VERSION});
+    const response=await transport.request({jsonrpc:'2.0',id,method,params},{signal:active,protocolVersion:method==='initialize'?undefined:negotiatedVersion});
     checkActive(active);
     if(!object(response)||response.jsonrpc!=='2.0'||response.id!==id||('result' in response)===('error' in response))throw new Error('Invalid MCP response');
     if('error' in response)throw new Error('MCP server returned an error');
@@ -28,9 +29,9 @@ export function createMcpClient(transport){
       initializing=true;
       try{
         const result=await request('initialize',{protocolVersion:VERSION,capabilities:{},clientInfo:{name:'watcher',version:'0.0.2'}},signal);
-        if(result.protocolVersion!==VERSION||!object(result.capabilities)||!object(result.serverInfo)||typeof result.serverInfo.name!=='string'||typeof result.serverInfo.version!=='string')throw new Error('Unsupported or invalid MCP initialization');
-        const active=effectiveSignal(signal);checkActive(active);
-        await transport.notify({jsonrpc:'2.0',method:'notifications/initialized'},{signal:active,protocolVersion:VERSION});
+        if(!SUPPORTED_VERSIONS.has(result.protocolVersion)||!object(result.capabilities)||!object(result.serverInfo)||typeof result.serverInfo.name!=='string'||typeof result.serverInfo.version!=='string')throw new Error('Unsupported or invalid MCP initialization');
+        const active=effectiveSignal(signal);checkActive(active);negotiatedVersion=result.protocolVersion;
+        await transport.notify({jsonrpc:'2.0',method:'notifications/initialized'},{signal:active,protocolVersion:negotiatedVersion});
         checkActive(active);
         toolsEnabled=object(result.capabilities.tools);ready=true;
       }finally{initializing=false;}

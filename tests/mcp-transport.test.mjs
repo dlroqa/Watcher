@@ -33,7 +33,7 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
       if(message.method==='notifications/initialized'){res.writeHead(202);res.end();return;}
       if(message.method==='initialize'){
         res.writeHead(200,{'content-type':'application/json','mcp-session-id':'test-session'});
-        res.end(JSON.stringify({jsonrpc:'2.0',id:message.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}}));return;
+        res.end(JSON.stringify({jsonrpc:'2.0',id:message.id,result:{protocolVersion:req.url==='/old'?'2025-06-18':'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}}));return;
       }
       res.writeHead(200,{'content-type':'text/event-stream'});
       res.write(': keepalive\r\n\r\n');
@@ -47,6 +47,8 @@ test('MCP HTTPS transport pins TLS, preserves sessions and handles JSON and SSE'
     assert.equal(seen[0].headers.authorization,'Bearer fixture-secret');assert.equal(seen[0].servername,'mcp.test');
     assert.equal(seen[1].headers['mcp-session-id'],'test-session');assert.equal(seen[2].headers['mcp-protocol-version'],'2025-11-25');
     await client.close();assert.deepEqual(closed,{session:'test-session',version:'2025-11-25',authorization:'Bearer fixture-secret'});
+    const old=createMcpClient(createMcpTransport(`https://mcp.test:${port}/old`,{credential:'fixture-secret'},deps));await old.initialize();await old.listTools();
+    assert.equal(seen.at(-1).headers['mcp-protocol-version'],'2025-06-18');await old.close();assert.deepEqual(closed,{session:'test-session',version:'2025-06-18',authorization:'Bearer fixture-secret'});
     const message={jsonrpc:'2.0',id:1,method:'initialize'};
     for(const ending of ['lf-cr','crlf-cr','cr-crlf','lf-crlf','cr-cr']){
       const result=await createMcpTransport(`https://mcp.test:${port}/mixed-${ending}`,{},deps).request(message);

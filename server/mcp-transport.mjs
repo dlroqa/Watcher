@@ -7,7 +7,7 @@ import {validHeaderCredential} from './header-credential.mjs';
 export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxResponseBytes=262144}={},dependencies={}){
   if(credential!==undefined&&(!validHeaderCredential(credential)))throw new Error('Invalid MCP credential');
   if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000||!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw new Error('Invalid MCP transport limits');
-  let session,closed=false,closePromise;
+  let session,sessionVersion,closed=false,closePromise;
   const lifecycle=new AbortController();
   async function post(message,{signal,protocolVersion}={},notification=false,terminate=false){
     const body=terminate?'':JSON.stringify(message);
@@ -72,7 +72,7 @@ export function createMcpTransport(endpoint,{credential,timeoutMs=15000,maxRespo
   }
   return {
     request:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options);},
-    notify:(message,options)=>{if(closed)throw new Error('MCP transport closed');return post(message,options,true);},
-    close:async()=>{if(!closed){closed=true;lifecycle.abort(new Error('MCP transport closed'));closePromise=(async()=>{if(!session)return;try{await post(null,{protocolVersion:'2025-11-25'},false,true);}finally{session=undefined;}})();}await closePromise;}
+    notify:(message,options)=>{if(closed)throw new Error('MCP transport closed');if(message?.method==='notifications/initialized')sessionVersion=options?.protocolVersion;return post(message,options,true);},
+    close:async()=>{if(!closed){closed=true;lifecycle.abort(new Error('MCP transport closed'));closePromise=(async()=>{if(!session)return;try{await post(null,{protocolVersion:sessionVersion},false,true);}finally{session=undefined;}})();}await closePromise;}
   };
 }
