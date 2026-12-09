@@ -70,3 +70,15 @@ test('async tool schemas cannot bypass argument validation or invoke the remote 
     assert.equal(calls,0);
   }finally{await app.close();}
 });
+
+test('malformed MCP descriptions cannot produce a review or reach a tool call',async()=>{
+  let calls=0;const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[{name:'fixture',description:{private:'private fixture'},inputSchema:{type:'object'}}]}:{content:[]}};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('fixture','Fixture','https://example.com/mcp');db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    const response=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/tools',headers,payload:{}});
+    assert.equal(response.statusCode,502);assert.doesNotMatch(response.body,/private fixture/);assert.equal(calls,0);
+  }finally{await app.close();}
+});

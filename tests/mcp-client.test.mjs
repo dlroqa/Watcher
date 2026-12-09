@@ -51,6 +51,14 @@ test('MCP refuses duplicate tools, invalid calls and server errors',async()=>{
   await assert.rejects(serverError.initialize(),error=>error.message==='MCP server returned an error');
 });
 
+test('MCP accepts an omitted tool description but rejects malformed descriptions',async()=>{
+  const valid=fixture(message=>message.method==='initialize'?initialization:{tools:[{name:'fixture',inputSchema:{type:'object'}}]});await valid.client.initialize();assert.equal((await valid.client.listTools()).length,1);await valid.client.close();
+  for(const description of [null,42,{},['private-fixture']]){
+    const invalid=fixture(message=>message.method==='initialize'?initialization:{tools:[{name:'fixture',description,inputSchema:{type:'object'}}]});await invalid.client.initialize();
+    await assert.rejects(invalid.client.listTools(),error=>/Invalid MCP tool/.test(error.message)&&!error.message.includes('private-fixture'));await invalid.client.close();
+  }
+});
+
 
 test('closing during initialization signals cancellation and cannot reopen the client',async()=>{
   let started,release,signal,notified=false,closes=0;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
