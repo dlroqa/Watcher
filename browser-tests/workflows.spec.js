@@ -35,6 +35,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   {
   const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
   await expect(selector).toHaveValue('test-model');
+  await expect(selector.locator('option[value="test-model"]')).toHaveText('Test provider / test-model (declared revision: chat-v2)');
   await page.getByLabel('Message',{exact:true}).fill('Draft kept during refresh');
   const first=[{id:'test-model',model_id:'test-model',provider:'Test provider'},{id:'new-model',model_id:'new-model',provider:'New provider'}];
   const handler=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first})});
@@ -109,6 +110,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('1 of 2 memories selected for indexing.')).toBeVisible();
   let embeddingRequests=0,sentTexts=[];page.on('request',request=>{if(request.url().endsWith('/api/memory/embeddings')){embeddingRequests++;sentTexts.push(request.postDataJSON().text);}});
   await page.getByRole('button',{name:'Load local embedding models'}).click();
+  await expect(page.getByLabel('Embedding model').locator('option')).toContainText(['ZZ local embeddings / fixture-embedding (declared revision: embed-v2)']);
   await page.getByLabel('Document prefix (optional)').fill('search_document: ');
   await page.getByLabel('Query prefix (optional)').fill('search_query: ');
   const lowQuota=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:99,limit:100})});

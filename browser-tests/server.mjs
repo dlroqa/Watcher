@@ -18,6 +18,8 @@ db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('test-model','test-provider
 db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('embedding-provider','ZZ local embeddings','local-socket','');
 db.prepare('INSERT INTO local_providers VALUES(?)').run('embedding-provider');
 db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('embedding-model','embedding-provider','fixture-embedding');
+db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('test-model','chat-v2');
+db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('embedding-model','embed-v2');
 db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('embedding-model');
 const mcpTransportFactory=()=>({request:async(message,{signal}={})=>{
   if(message.method==='tools/call'&&message.params.arguments.wait)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});

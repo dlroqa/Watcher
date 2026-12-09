@@ -25,6 +25,9 @@ test('model policies preserve open defaults and enforce per-account chat access 
     assert.equal((await save({restricted:true,userIds:[user.id]},uh)).statusCode,403);
     for(const payload of [{restricted:true,userIds:[user.id,user.id]},{restricted:false,userIds:[user.id]},{restricted:true,userIds:['missing']}])assert.equal((await save(payload)).statusCode,400);
     assert.equal((await save({restricted:true,userIds:[user.id]})).statusCode,200);
+    db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('model','release-v2');
+    assert.equal((await app.inject({method:'GET',url:'/api/models',headers:uh})).json().models[0].declaredRevision,'release-v2');
+    assert.deepEqual((await app.inject({method:'GET',url:'/api/models',headers:oh})).json().models,[]);
     assert.equal((await save({restricted:true,userIds:[other.id,'missing']})).statusCode,400);assert.deepEqual((await app.inject({method:'GET',url,headers:ah})).json(),{restricted:true,userIds:[user.id],epoch:epoch()});
     const stale=epoch();otherDb.prepare('INSERT INTO model_access_grants VALUES(?,?)').run('model',other.id);
     assert.equal((await save({restricted:true,userIds:[user.id]},ah,stale)).statusCode,409);assert.equal(db.prepare('SELECT count(*) AS n FROM model_access_grants WHERE model_id=?').get('model').n,2);
@@ -58,7 +61,8 @@ test('restricted model access applies to local embeddings and cancels stale work
     const expectedEpoch=db.prepare('SELECT epoch FROM model_security_epochs WHERE model_id=?').get('model').epoch;
     assert.equal((await app.inject({method:'PUT',url:policy,headers:ah,payload:{restricted:true,userIds:[user.id],expectedEpoch}})).statusCode,200);
     assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers:oh})).json().models,[]);
-    const listed=(await app.inject({method:'GET',url:'/api/memory/embedding-models',headers:uh})).json().models;assert.equal(listed.length,1);
+    db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('model','embed-v2');
+    const listed=(await app.inject({method:'GET',url:'/api/memory/embedding-models',headers:uh})).json().models;assert.equal(listed.length,1);assert.equal(listed[0].declaredRevision,'embed-v2');
     const payload={model:'model',text:'synthetic',confirm:true,expectedEpoch:listed[0].epoch};
     assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers:oh,payload})).statusCode,404);
     assert.equal((await app.inject({method:'POST',url:'/api/memory/embeddings',headers:uh,payload})).statusCode,200);

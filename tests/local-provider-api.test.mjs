@@ -55,7 +55,7 @@ test('embedding API requires explicit opt-in, a declared local model, quota and 
     assert.deepEqual((await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models,[]);
     db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('model');
     const models=(await app.inject({method:'GET',url:'/api/memory/embedding-models',headers})).json().models;
-    assert.equal(models.length,1);const epoch=models[0].epoch;assert.ok(Number.isSafeInteger(epoch));assert.deepEqual(models[0],{id:'model',model_id:'fixture',provider:'Local',epoch});
+    assert.equal(models.length,1);const epoch=models[0].epoch;assert.ok(Number.isSafeInteger(epoch));assert.deepEqual(models[0],{id:'model',model_id:'fixture',provider:'Local',declaredRevision:null,epoch});
     const response=await call(headers,{...payload,expectedEpoch:epoch});assert.equal(response.statusCode,200);assert.deepEqual(response.json(),{embedding:[0.2,0.8],epoch});assert.equal(response.headers['cache-control'],'no-store');
     assert.equal(seen.url,'/v1/embeddings');assert.equal(seen.authorization,undefined);assert.deepEqual(seen.body,{model:'fixture',input:'synthetic note'});
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(user.id).requests,1);
