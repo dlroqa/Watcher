@@ -232,8 +232,10 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByText('Memory added to your draft. Review it before sending.')).toBeVisible();
   }
   await page.getByLabel('Message',{exact:true}).fill('A browser test question');
-  await page.getByRole('button',{name:'Send'}).click();
-  await expect(page.getByText('Hello from Watcher')).toBeVisible();
+  let chatCalls=0,releaseChat,chatStarted;const chatGate=new Promise(resolve=>{releaseChat=resolve;}),chatReady=new Promise(resolve=>{chatStarted=resolve;});
+  const holdChat=async route=>{chatCalls++;chatStarted();await chatGate;await route.continue();};await page.route('**/api/chat/completions',holdChat);
+  await page.locator('form.composer').evaluate(form=>{form.requestSubmit();form.requestSubmit();});await chatReady;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));expect(chatCalls).toBe(1);
+  releaseChat();await expect(page.getByText('Hello from Watcher')).toBeVisible();await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',holdChat);await expect(page.locator('.messages article.user')).toHaveCount(1);
   await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
   await expect(page.getByRole('button',{name:'Save message 1 to encrypted memories'})).toBeEnabled();
   await page.getByRole('button',{name:'Save message 1 to encrypted memories'}).click();
