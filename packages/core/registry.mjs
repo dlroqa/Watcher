@@ -77,7 +77,8 @@ export class ConnectorRegistry {
       validators=entry.validators.get(operationId);
       if(!validators)throw new Error('Connector operation unavailable');
     }else if(operationId!==null)throw new Error('Connector operation unavailable');
-    const signal=context.signal;
+    const signal=context.signal,authorize=context.authorize;
+    if(authorize!==undefined&&typeof authorize!=='function')throw new Error('Invalid connector authorization check');
     if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid connector cancellation signal');
     if(signal?.aborted) throw new Error('Connector cancelled');
     const snapshot=(value,limit,direction)=>{let json;try{json=JSON.stringify(value);}catch{throw new Error('Connector data must be JSON serializable');}if(typeof json!=='string')throw new Error('Connector data must be JSON serializable');if(new TextEncoder().encode(json).length>limit)throw new Error(`Connector ${direction} limit exceeded`);return JSON.parse(json);};
@@ -97,7 +98,7 @@ export class ConnectorRegistry {
     const timer=setTimeout(cancel,this.#limits.timeoutMs);
     let onAbort;
     const stopped=new Promise((_,reject)=>{onAbort=()=>reject(new Error('Connector cancelled or timed out'));controller.signal.addEventListener('abort',onAbort,{once:true});});
-    const task=Promise.resolve().then(()=>{if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');return entry.adapter.execute(safeInput,{...safeContext,signal:controller.signal});}).then(output=>{
+    const task=Promise.resolve().then(()=>{if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');if(authorize){let allowed=false;try{allowed=authorize()===true;}catch{}if(!allowed)throw new Error('Access denied');if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');}return entry.adapter.execute(safeInput,{...safeContext,signal:controller.signal});}).then(output=>{
       // A cooperative adapter may settle after cancellation; its result is stale.
       if(controller.signal.aborted)throw new Error('Connector cancelled or timed out');
       const safeOutput=snapshot(output,this.#limits.maxOutputBytes,'output');

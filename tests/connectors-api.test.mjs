@@ -57,6 +57,19 @@ test('trusted connector grants are administrator managed and enforced at executi
 });
 
 
+test('connector grant revoked during input serialization prevents adapter dispatch',async()=>{
+  const db=openDatabase(':memory:'),registry=new ConnectorRegistry();let calls=0;
+  registry.register({id:'fixture',version:1,environment:'server'},{execute:async()=>{calls++;return true;}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long'),token=issueSession(db,user.id);
+    db.prepare('INSERT INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const input={toJSON(){db.prepare('DELETE FROM connector_grants WHERE connector_id=? AND user_id=?').run('fixture',user.id);return {};}};
+    await assert.rejects(executeAuthorizedConnector(db,registry,token,'fixture',input),/denied/);assert.equal(calls,0);
+    db.prepare('INSERT INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    assert.equal(await executeAuthorizedConnector(db,registry,token,'fixture',{}),true);assert.equal(calls,1);
+  }finally{db.close();}
+});
+
 test('operation grants are admin-managed, scoped and invalidate in-flight results',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-operation-binding-')),path=join(dir,'watcher.sqlite'),db=openDatabase(path),registry=new ConnectorRegistry();let started,release;
   const entered=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});

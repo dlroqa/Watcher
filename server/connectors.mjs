@@ -50,7 +50,7 @@ async function executeAuthorized(db,registry,sessionToken,id,operationId,input,s
   if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
   const timer=setInterval(()=>{try{if(authorized())return;}catch{}controller.abort();},1000);timer.unref();
   try{
-    const context={actorId,environment:'server',grants:[id],signal:controller.signal};
+    const context={actorId,environment:'server',grants:[id],signal:controller.signal,authorize:authorized};
     const result=operationId===null?await registry.execute(id,input,context):await registry.executeOperation(id,operationId,input,{...context,operationGrants:[operationId]});
     if(!authorized())throw new Error('Access denied');
     return result;

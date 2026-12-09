@@ -93,6 +93,16 @@ test('connector input, output and authorization context are detached snapshots',
  assert.deepEqual(result,{nested:{value:'output'}});adapterOutput.nested.value='changed';assert.equal(result.nested.value,'output');
 });
 
+test('trusted dispatch authorization is checked without passing it to the adapter',async()=>{
+ const r=new ConnectorRegistry();let calls=0,adapterContext;
+ r.register(manifest,{execute:async(_input,context)=>{calls++;adapterContext=context;return true;}});
+ const base={actorId:'a',environment:'browser',grants:['test']};
+ await assert.rejects(r.execute('test',{}, {...base,authorize:()=>false}),/denied/);
+ await assert.rejects(r.execute('test',{}, {...base,authorize:()=>{throw new Error('private');}}),error=>error.message==='Access denied');
+ const controller=new AbortController();await assert.rejects(r.execute('test',{}, {...base,signal:controller.signal,authorize:()=>{controller.abort();return true;}}),/cancelled/);
+ assert.equal(calls,0);assert.equal(await r.execute('test',{}, {...base,authorize:()=>true}),true);assert.equal('authorize' in adapterContext,false);
+});
+
 test('connector enforces limits on the same serialized input the adapter receives',async()=>{
  const r=new ConnectorRegistry({maxInputBytes:30});let received;
  r.register(manifest,{execute:async input=>{received=input;return true;}});
