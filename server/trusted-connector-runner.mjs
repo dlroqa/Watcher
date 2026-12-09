@@ -19,6 +19,8 @@ export class TrustedConnectorRunner{
     let encoded;try{encoded=JSON.stringify(input);}catch{throw new Error('Worker input must be JSON serializable');}
     if(typeof encoded!=='string')throw new Error('Worker input must be JSON serializable');
     if(Buffer.byteLength(encoded)>this.#limits.maxInputBytes)throw new Error('Worker input limit exceeded');
+    // JSON serialization can invoke caller code that cancels the request.
+    if(signal?.aborted)throw new Error('Trusted worker cancelled');
     if(this.#active>=this.#limits.maxConcurrent)throw new Error('Trusted worker concurrency limit exceeded');
     this.#active++;
     return await new Promise((resolve,reject)=>{

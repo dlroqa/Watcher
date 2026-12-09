@@ -42,6 +42,14 @@ test('deadline and cancellation terminate a worker and release its slot',async()
   assert.deepEqual(await r.execute('fixture',{value:'after cancellation'}),{value:'after cancellation'});
 });
 
+test('cancellation during input serialization does not start a worker or reserve a slot',async()=>{
+  const r=runner({maxConcurrent:1}),controller=new AbortController();
+  const cancelled=r.execute('fixture',{toJSON(){controller.abort();return {mode:'hang'};}},{signal:controller.signal});
+  const next=r.execute('fixture',{value:'slot available'});
+  await assert.rejects(cancelled,/cancelled/);
+  assert.deepEqual(await next,{value:'slot available'});
+});
+
 test('server authorization is checked before an allowlisted worker runs',async()=>{
   const db=openDatabase(':memory:'),r=runner(),registry=new ConnectorRegistry();
   registry.register({id:'fixture',version:1,environment:'server'},{execute:(input,context)=>r.execute('fixture',input,{signal:context.signal})});
