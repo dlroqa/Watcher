@@ -2,6 +2,7 @@ import {test,expect} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 
 async function login(page,name,testInfo){
+  test.setTimeout(120000);
   await page.goto('/');if(testInfo){await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('login.png'),fullPage:true});}
   await page.getByLabel('Username').fill(name);await page.getByLabel('Password').fill('browser-test-password');
   if(testInfo){
@@ -11,7 +12,16 @@ async function login(page,name,testInfo){
       await page.locator('form.login').evaluate(form=>form.requestSubmit());await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));expect(calls).toBe(1);
     }finally{release();}
     await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();await page.unroute('**/api/auth/login',hold);
-  }else{await page.getByRole('button',{name:'Sign in'}).click();await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();}
+  }else{
+    for(let attempt=0;attempt<2;attempt++){
+      const responsePromise=page.waitForResponse(response=>response.url().endsWith('/api/auth/login')&&response.request().method()==='POST');
+      await page.getByRole('button',{name:'Sign in'}).click();const response=await responsePromise;
+      if(response.status()!==429)break;
+      const retry=Number(response.headers()['retry-after']);if(!Number.isInteger(retry)||retry<1||retry>60)throw new Error('Invalid login retry interval');
+      await page.waitForTimeout((retry+1)*1000);
+    }
+    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+  }
 }
 test('chat streams, persists locally, exports and stays separated by account',async({page},testInfo)=>{
   test.setTimeout(60000);
