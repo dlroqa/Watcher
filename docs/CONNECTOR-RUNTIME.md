@@ -41,3 +41,5 @@ The manual MCP screen keeps the arguments editor disabled during a pending disco
 MCP discovery rejects tool descriptions that are present but not strings instead of displaying them as absent. An omitted description remains allowed. Errors returned to users do not include the malformed remote metadata.
 
 If a cooperative adapter settles after cancellation, timeout or retirement, the registry discards its result before serializing or validating it. Cancellation during serialization also discards the result. An adapter that ignores cancellation can continue running and retains its concurrency slot until it settles; these checks do not provide process isolation.
+
+The manual MCP screen permits one discovery or tool operation at a time, including repeated submissions before the disabled controls render. This reduces accidental duplicate calls from that screen; separate tabs and direct API clients remain independent, and stopping a call cannot undo a remote side effect.

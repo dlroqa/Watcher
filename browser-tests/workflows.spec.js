@@ -532,6 +532,10 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
   await expect(page.getByText('fixture ⟦U+202E⟧description')).toBeVisible();
   await expect(page.locator('.mcp-result').first()).toContainText('schema ⟦U+2066⟧description');
+  let approvalCount=0,releaseApproval,approvalStarted;const approvalGate=new Promise(resolve=>{releaseApproval=resolve;}),approvalReady=new Promise(resolve=>{approvalStarted=resolve;});
+  const delayedApproval=async route=>{approvalCount++;approvalStarted();await approvalGate;await route.continue();};await page.route('**/api/mcp-connections/*/approvals',delayedApproval);
+  await page.evaluate(()=>{window.__originalMcpConfirm=window.confirm;window.__mcpConfirmCount=0;window.confirm=()=>{window.__mcpConfirmCount++;return true;};const form=document.querySelector('[aria-label="Tool arguments"]').form;form.requestSubmit();form.requestSubmit();});
+  await approvalReady;expect(approvalCount).toBe(1);expect(await page.evaluate(()=>window.__mcpConfirmCount)).toBe(1);releaseApproval();await expect(page.getByRole('heading',{name:'Tool result'})).toBeVisible();await page.unroute('**/api/mcp-connections/*/approvals',delayedApproval);await page.evaluate(()=>{window.confirm=window.__originalMcpConfirm;delete window.__originalMcpConfirm;delete window.__mcpConfirmCount;});
   const rawArgument='before\u202eafter';await page.getByLabel('Tool arguments').fill(JSON.stringify({bidi:rawArgument}));
   const confirmation=page.waitForEvent('dialog'),sentCall=page.waitForRequest(request=>request.url().endsWith('/call')&&request.method()==='POST');
   const clicking=page.getByRole('button',{name:'Review and run'}).click(),dialog=await confirmation;
