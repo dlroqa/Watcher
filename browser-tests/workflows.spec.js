@@ -320,7 +320,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const editedPartial=page.locator('.recall-item').filter({hasText:'Reviewed partial response'});await expect(editedPartial).toContainText('Includes an incomplete assistant response');
   await editedPartial.getByRole('button',{name:'Add to draft'}).click();
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/Saved memory \(includes an incomplete assistant response\):\nReviewed partial response/);
-  await expect(page.getByText('Partial response')).toBeVisible();
+  await expect(page.getByText('Partial response',{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByLabel('Message',{exact:true}).fill('Follow up');
