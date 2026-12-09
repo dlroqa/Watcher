@@ -11,6 +11,7 @@ import {buildSemanticIndex} from '../packages/core/semantic-index.mjs';
 import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
 import {documents,queries,noAnswerQueries,scoreRanks,thresholdTradeoff} from './fixtures/retrieval-evaluation.mjs';
 import {heldoutDocuments,heldoutQueries,heldoutNoAnswerQueries} from './fixtures/retrieval-heldout.mjs';
+import {conflictingDocuments,conflictingQueries,conflictingNoAnswerQueries} from './fixtures/retrieval-conflicting.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
 const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
@@ -83,7 +84,20 @@ try{
     return {matchMode,minSemanticScore,minKeywordCoverage,answerable:scoreRanks(answerRanks),answerableWithNoResult:heldoutQueries.filter(query=>rank(query.text).length===0).length,noAnswerWithResult:heldoutNoAnswerQueries.filter(query=>rank(query).length>0).length,noAnswerCases:heldoutNoAnswerQueries.length};
   }));
   console.log('Held-out synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(heldoutHybrid),keyword:scoreRanks(heldoutKeyword),noAnswer:{cases:heldoutNoAnswerQueries.length,hybridWithResults:heldoutHybridNoAnswer,keywordWithResults:heldoutKeywordNoAnswer},hybridCutoffs:heldoutCutoffs,hybridCoverage:heldoutCoverage,matchModes}));
-  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length+heldoutDocuments.length+heldoutQueries.length+heldoutNoAnswerQueries.length);
+  const conflictIndex=await buildSemanticIndex({scope:admin.id,adapter,documents:conflictingDocuments}),conflictHybrid=[],conflictKeyword=[];let conflictHybridNoAnswer=0,conflictKeywordNoAnswer=0;
+  const conflictPlain=conflictingDocuments.map(doc=>({...doc,scope:admin.id}));
+  try{
+    for(const query of conflictingQueries){
+      const hybrid=await conflictIndex.search(query.text),keyword=hybridRetrieve({scope:admin.id,documents:conflictPlain,query:query.text});
+      conflictHybrid.push(hybrid.findIndex(result=>result.id===query.relevant)+1);conflictKeyword.push(keyword.findIndex(result=>result.id===query.relevant)+1);
+    }
+    for(const query of conflictingNoAnswerQueries){
+      if((await conflictIndex.search(query)).length)conflictHybridNoAnswer++;
+      if(hybridRetrieve({scope:admin.id,documents:conflictPlain,query}).length)conflictKeywordNoAnswer++;
+    }
+  }finally{conflictIndex.dispose();}
+  console.log('Conflicting synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(conflictHybrid),keyword:scoreRanks(conflictKeyword),noAnswer:{cases:conflictingNoAnswerQueries.length,hybridWithResults:conflictHybridNoAnswer,keywordWithResults:conflictKeywordNoAnswer}}));
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length+heldoutDocuments.length+heldoutQueries.length+heldoutNoAnswerQueries.length+conflictingDocuments.length+conflictingQueries.length+conflictingNoAnswerQueries.length);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
 }finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}
