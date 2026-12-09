@@ -21,6 +21,7 @@ db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('embedding-model','embeddin
 db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('test-model','chat-v2');
 db.prepare('INSERT INTO model_revisions VALUES(?,?)').run('embedding-model','embed-v2');
 db.prepare("INSERT INTO model_capabilities VALUES(?, 'embeddings')").run('embedding-model');
+db.prepare("INSERT INTO model_capabilities VALUES(?, 'chat')").run('test-model');
 const mcpTransportFactory=()=>({request:async(message,{signal}={})=>{
   if(message.method==='tools/call'&&message.params.arguments.wait)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});
   return {jsonrpc:'2.0',id:message.id,result:message.method==='tools/call'?(message.params.arguments.fail?{isError:true,content:[{type:'text',text:'fixture tool failure'}]}:{content:[{type:'text',text:message.params.arguments.bidi?'fixture \u202eresult':'fixture result'}]}):message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:{tools:[{name:'fixture_tool',description:'fixture \u202edescription',inputSchema:{type:'object',description:'schema \u2066description'}}]}};

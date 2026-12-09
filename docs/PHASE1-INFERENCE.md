@@ -33,3 +33,5 @@ Schema 33 adds an optional administrator-declared model revision label to the re
 Declared revision labels are returned only with models available to the requesting account and appear in chat and local embedding selectors as administrator declarations. They are not verified against the engine and are visible to authorized users, so they must not contain credentials or other secrets.
 
 New assistant messages can retain a browser-local snapshot of the provider, model ID and administrator-declared revision selected when the request started. Checkpoints and conversation exports retain it, and imports validate it. It is not sent to the provider as context and is not proof of the model or weights actually used; imported records are untrusted and older conversations may lack it.
+
+Chat users can open the selected model details to see administrator-declared capabilities and any dated synthetic streaming-check evidence returned with their authorized model list. Declarations and past checks do not guarantee current compatibility or enable unsupported features; refresh the model list to update the snapshot.

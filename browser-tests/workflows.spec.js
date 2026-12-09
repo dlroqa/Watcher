@@ -36,8 +36,11 @@ test('chat streams, persists locally, exports and stays separated by account',as
   const selector=page.getByLabel('Model',{exact:true}),refresh=page.getByRole('button',{name:'Refresh models'});
   await expect(selector).toHaveValue('test-model');
   await expect(selector.locator('option[value="test-model"]')).toHaveText('Test provider / test-model (declared revision: chat-v2)');
+  await page.getByText('Selected model details').click();
+  await expect(page.getByText('Administrator-declared capabilities: chat.')).toBeVisible();
+  await expect(page.getByText('No current synthetic streaming check is recorded.')).toBeVisible();
   await page.getByLabel('Message',{exact:true}).fill('Draft kept during refresh');
-  const first=[{id:'test-model',model_id:'test-model',provider:'Test provider'},{id:'new-model',model_id:'new-model',provider:'New provider'}];
+  const first=[{id:'test-model',model_id:'test-model',provider:'Test provider'},{id:'new-model',model_id:'new-model',provider:'New provider',capabilities:{declared:['vision'],verified:['streaming_chat'],checkedAt:1700000000000}}];
   const handler=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:first})});
   await page.route('**/api/models',handler);await refresh.click();
   await expect(selector.locator('option[value="new-model"]')).toHaveCount(1);await expect(selector).toHaveValue('test-model');
@@ -47,6 +50,10 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(selector).toHaveValue('');await expect(page.getByRole('status')).toContainText('selected model is no longer available');
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Draft kept during refresh');await expect(page.getByRole('button',{name:'Send'})).toBeDisabled();
   await selector.selectOption('new-model');await expect(page.getByRole('button',{name:'Send'})).toBeEnabled();
+  await page.getByText('Selected model details').click();
+  await expect(page.getByText('Administrator-declared capabilities: vision.')).toBeVisible();
+  await expect(page.getByText('Synthetic streaming check passed: 2023-11-14T22:13:20.000Z.')).toBeVisible();
+  await expect(page.getByText('Declarations and a past check do not guarantee current behavior or feature support.')).toBeVisible();
   await page.unroute('**/api/models',removed);
   await page.route('**/api/models',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})}));
   await refresh.click();await expect(page.getByRole('alert')).toContainText('Could not refresh models');
