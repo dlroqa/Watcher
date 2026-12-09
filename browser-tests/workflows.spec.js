@@ -290,8 +290,8 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.getByRole('button',{name:'Send'})).toBeVisible();await page.unroute('**/api/chat/completions',limited);await page.reload();await expect(page.getByText('Partial from limit')).toBeVisible();await expect(page.getByText('Response incomplete')).toBeVisible();
   await page.getByRole('button',{name:'Recall from conversations'}).click();
   await page.getByLabel('Recall keywords').fill('Partial from limit');
-  await expect(page.getByText('assistant · response incomplete')).toBeVisible();
-  await page.getByRole('button',{name:'Add excerpt to draft'}).click();
+  const incompleteRecall=page.getByText('assistant · response incomplete');await expect(incompleteRecall).toBeVisible();
+  await incompleteRecall.locator('..').getByRole('button',{name:'Add excerpt to draft'}).click();
   await expect(page.getByLabel('Message',{exact:true})).toHaveValue(/\(assistant, response incomplete\):\nPartial from limit/);
   await page.getByLabel('Message',{exact:true}).fill('');
   await page.getByRole('button',{name:'New conversation'}).click();
