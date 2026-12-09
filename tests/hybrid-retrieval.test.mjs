@@ -89,3 +89,13 @@ test('requiring both signals filters independently qualified matches before appl
   assert.throws(()=>hybridRetrieve({...base,matchMode:'invalid'}),/match mode/);
   assert.throws(()=>hybridRetrieve({documents:docs,scope:'a',query:'garden',matchMode:'both'}),/requires an embedding/);
 });
+
+test('retrieval pages preserve ranking and reject invalid offsets',()=>{
+  const docs=Array.from({length:53},(_,i)=>({id:`item-${String(i).padStart(2,'0')}`,scope:'alice',text:'garden'}));
+  const input={documents:docs,scope:'alice',query:'garden'};
+  const all=hybridRetrieve({...input,limit:100});
+  const pages=[0,25,50].flatMap(offset=>hybridRetrieve({...input,limit:25,offset}));
+  assert.deepEqual(pages,all);assert.equal(pages.length,53);
+  assert.deepEqual(hybridRetrieve({...input,offset:53}),[]);
+  for(const offset of [-1,5001,1.5,NaN,'1'])assert.throws(()=>hybridRetrieve({...input,offset}),/offset/);
+});

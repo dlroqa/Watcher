@@ -723,3 +723,29 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Create account'}).click();
   await expect(page.getByText('Account created. You can now sign in.')).toBeVisible();
 });
+
+test('memory keyword results page without losing selections',async({page})=>{
+  test.setTimeout(60000);await login(page,'browseruser');
+  await page.getByRole('button',{name:'Encrypted memories'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('pagination test passphrase');
+  await page.getByLabel('Confirm passphrase for new vault').fill('pagination test passphrase');
+  await page.getByRole('button',{name:'Create vault'}).click();
+  for(let i=0;i<26;i++){
+    await page.getByLabel('New memory').fill(`orchard note ${String(i).padStart(2,'0')}`);
+    await page.getByRole('button',{name:'Save memory'}).click();
+    await expect(page.getByLabel('New memory')).toHaveValue('');
+  }
+  await page.getByLabel('Search saved memories').fill('orchard');
+  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await page.getByRole('button',{name:'Select shown for indexing'}).click();
+  await expect(page.getByText('25 of 26 memories selected for indexing.')).toBeVisible();
+  await page.getByRole('button',{name:'Next memory results'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Select shown for indexing'}).click();
+  await expect(page.getByText('26 of 26 memories selected for indexing.')).toBeVisible();
+  await page.getByRole('button',{name:'Previous memory results'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await page.getByLabel('Search saved memories').fill('missing');
+  await expect(page.getByText('No matching memories.')).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Memory search pages'})).toHaveCount(0);
+});
