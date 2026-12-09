@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=33;
+export const CURRENT_SCHEMA_VERSION=34;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -29,6 +29,16 @@ export function openDatabase(path) {
     INSERT INTO admin_role_epochs(user_id,epoch) VALUES(NEW.id,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1;
   END;
   CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS synthetic_check_epochs(id INTEGER PRIMARY KEY CHECK(id=1),epoch INTEGER NOT NULL);
+  CREATE TRIGGER IF NOT EXISTS synthetic_check_setting_insert AFTER INSERT ON settings WHEN NEW.key='max_output_tokens' BEGIN
+    INSERT INTO synthetic_check_epochs VALUES(1,1) ON CONFLICT(id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS synthetic_check_setting_update AFTER UPDATE ON settings WHEN (OLD.key='max_output_tokens' OR NEW.key='max_output_tokens') AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value) BEGIN
+    INSERT INTO synthetic_check_epochs VALUES(1,1) ON CONFLICT(id) DO UPDATE SET epoch=epoch+1;
+  END;
+  CREATE TRIGGER IF NOT EXISTS synthetic_check_setting_delete AFTER DELETE ON settings WHEN OLD.key='max_output_tokens' BEGIN
+    INSERT INTO synthetic_check_epochs VALUES(1,1) ON CONFLICT(id) DO UPDATE SET epoch=epoch+1;
+  END;
   CREATE TABLE IF NOT EXISTS providers(id TEXT PRIMARY KEY, name TEXT NOT NULL, endpoint TEXT NOT NULL, credential_ciphertext TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS local_providers(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE);
   CREATE TABLE IF NOT EXISTS provider_security_epochs(provider_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL DEFAULT 0);
@@ -311,6 +321,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(31);
   INSERT OR IGNORE INTO schema_migrations VALUES(32);
   INSERT OR IGNORE INTO schema_migrations VALUES(33);
+  INSERT OR IGNORE INTO schema_migrations VALUES(34);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

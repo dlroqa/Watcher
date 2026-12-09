@@ -111,6 +111,9 @@ test('administrator confirms a bounded model check and records only matching evi
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,1);
     let models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;
     assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);assert.ok(models[0].capabilities.checkedAt);
+    await app.inject({method:'PUT',url:'/api/admin/settings',headers:ah,payload:{maxOutputTokens:1}});
+    await app.inject({method:'PUT',url:'/api/admin/settings',headers:ah,payload:{maxOutputTokens:2048}});
+    models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,[]);
     await app.inject({method:'PUT',url:`/api/admin/providers/${id}/output-limit`,headers:ah,payload:{parameter:'max_completion_tokens'}});
     await app.inject({method:'PUT',url:`/api/admin/providers/${id}/output-limit`,headers:ah,payload:{parameter:'max_tokens'}});
     models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,[]);
@@ -133,7 +136,7 @@ test('restored provider configuration and administrator roles cannot authorize o
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     db.prepare('INSERT INTO provider_options VALUES(?,?)').run('provider','max_tokens');
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
-    for(const kind of ['check','chat'])for(const change of kind==='check'?['role','credential','endpoint','option','authentication']:['credential','endpoint','option','authentication']){
+    for(const kind of ['check','chat'])for(const change of kind==='check'?['role','credential','endpoint','option','authentication','limit']:['credential','endpoint','option','authentication']){
       const ready=new Promise(resolve=>{started=resolve;});gate=new Promise(resolve=>{release=resolve;});
       const pending=app.inject({method:'POST',url:kind==='check'?'/api/admin/providers/provider/models/model/check':'/api/chat/completions',headers,payload:kind==='check'?{confirm:true}:{model:'model',messages:[{role:'user',content:'synthetic'}]}});await ready;
       other.exec('BEGIN IMMEDIATE');
@@ -142,6 +145,7 @@ test('restored provider configuration and administrator roles cannot authorize o
       if(change==='endpoint')other.exec("UPDATE providers SET endpoint='https://other.example/v1/chat/completions' WHERE id='provider'; UPDATE providers SET endpoint='https://example.com/v1/chat/completions' WHERE id='provider';");
       if(change==='option')other.exec("UPDATE provider_options SET output_limit_parameter='none' WHERE provider_id='provider'; UPDATE provider_options SET output_limit_parameter='max_tokens' WHERE provider_id='provider';");
       if(change==='authentication')other.exec("INSERT INTO provider_auth_options VALUES('provider','api-key'); DELETE FROM provider_auth_options WHERE provider_id='provider';");
+      if(change==='limit')other.exec("INSERT INTO settings(key,value) VALUES('max_output_tokens','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value; DELETE FROM settings WHERE key='max_output_tokens';");
       other.exec('COMMIT');release();const response=await pending;
       assert.notEqual(response.statusCode,200,`${kind} ${change}`);assert.doesNotMatch(response.body,/stale-fixture/);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
     }
