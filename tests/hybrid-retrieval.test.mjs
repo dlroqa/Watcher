@@ -105,3 +105,12 @@ test('full semantic rankings remain bounded',()=>{
   assert.equal(hybridRetrieve({documents:docs,scope:'alice',query:'garden',limit:1000}).length,120);
   assert.throws(()=>hybridRetrieve({documents:docs,scope:'alice',query:'garden',limit:1001}),/retrieval/);
 });
+
+test('optional phrase matching supports unsegmented and normalized text without changing the default',()=>{
+  const docs=[{id:'tokyo',scope:'a',text:'東京都の地図'},{id:'accent',scope:'a',text:'Cafe\u0301 and tea'},{id:'other',scope:'b',text:'東京'}];
+  const search=(query,keywordMode='words')=>hybridRetrieve({documents:docs,scope:'a',query,keywordMode,includeDetails:true});
+  assert.deepEqual(search('東京'),[]);assert.deepEqual(search('東京','phrase').map(x=>x.id),['tokyo']);
+  assert.deepEqual(search('CAFÉ','phrase').map(x=>x.id),['accent']);assert.deepEqual(search('fé and','phrase').map(x=>x.id),['accent']);
+  assert.equal(search('東京','phrase')[0].keywordCoverage,1);assert.deepEqual(search('   ','phrase'),[]);
+  assert.throws(()=>search('東京','invalid'),/keyword mode/);
+});

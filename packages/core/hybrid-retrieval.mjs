@@ -10,29 +10,29 @@ function vector(value,dimension){
 function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
-export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,offset=0,minSemanticScore=0,minKeywordCoverage=0,matchMode='either',includeDetails=false,signal}={}){
+export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,offset=0,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',matchMode='either',includeDetails=false,signal}={}){
   if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>1000)throw new Error('Invalid retrieval request');
   if(!Number.isInteger(offset)||offset<0||offset>MAX_DOCUMENTS)throw new Error('Invalid retrieval offset');
   if(typeof includeDetails!=='boolean')throw new Error('Invalid retrieval detail option');
   if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
   if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
+  if(!['words','phrase'].includes(keywordMode))throw new Error('Invalid keyword mode');
   if(!['either','both'].includes(matchMode))throw new Error('Invalid match mode');
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');
   if(signal?.aborted)throw new Error('Retrieval cancelled');
-  const terms=tokens(query),hasEmbedding=embedding!==undefined;
+  const terms=tokens(query),phrase=query.trim().toLowerCase().normalize('NFC'),hasEmbedding=embedding!==undefined;
   const queryNorm=hasEmbedding?vector(embedding):null;
   if(matchMode==='both'&&!hasEmbedding)throw new Error('Both match mode requires an embedding');
   if(hasEmbedding&&(!queryNorm||typeof embeddingModel!=='string'||!embeddingModel||embeddingModel.length>256))throw new Error('Invalid query embedding');
-  if(!terms.length&&!hasEmbedding)return [];
+  if(!(keywordMode==='phrase'?phrase:terms.length)&&!hasEmbedding)return [];
   const keyword=[],semantic=[],seen=new Set();
   for(const doc of documents){
     if(signal?.aborted)throw new Error('Retrieval cancelled');
     if(!doc||doc.scope!==scope)continue;
     if(typeof doc.id!=='string'||!doc.id||doc.id.length>256||seen.has(doc.id)||typeof doc.text!=='string'||doc.text.length>MAX_TEXT)throw new Error('Invalid retrieval document');
     seen.add(doc.id);
-    const words=new Set(tokens(doc.text));
-    const lexical=terms.filter(term=>words.has(term)).length;
-    if(lexical&&lexical/terms.length>=minKeywordCoverage)keyword.push({id:doc.id,score:lexical/terms.length});
+    const lexical=keywordMode==='phrase'?(phrase&&doc.text.toLowerCase().normalize('NFC').includes(phrase)?1:0):(()=>{const words=new Set(tokens(doc.text));return terms.length?terms.filter(term=>words.has(term)).length/terms.length:0;})();
+    if(lexical&&lexical>=minKeywordCoverage)keyword.push({id:doc.id,score:lexical});
     if(hasEmbedding&&doc.embeddingModel===embeddingModel&&doc.embedding!==undefined){
       const norm=vector(doc.embedding,embedding.length);
       if(!norm)throw new Error('Invalid document embedding');

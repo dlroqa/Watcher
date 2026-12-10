@@ -114,6 +114,9 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await expect(page.locator('.recall-item').first()).toContainText('A different garden note edited');
   await browseOrder.selectOption('saved-oldest');await expect(page.locator('.recall-item').first()).toContainText('A private saved fact');
   await browseOrder.selectOption('changed-newest');await expect(page.locator('.recall-item').first()).toContainText('A different garden note edited');
+  await page.getByLabel('Search saved memories').fill('arden');await expect(page.getByText('No matching memories.')).toBeVisible();
+  await page.getByLabel('Keyword matching').selectOption('phrase');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.locator('.recall-item').first()).toContainText('A different garden note edited');
+  await page.getByLabel('Keyword matching').selectOption('words');await expect(page.getByText('No matching memories.')).toBeVisible();await page.getByLabel('Search saved memories').clear();
 
   await page.getByRole('checkbox',{name:'Compare A private saved fact'}).check();await page.getByRole('checkbox',{name:'Compare A different garden note edited'}).check();
   await page.getByLabel('Search saved memories').fill('garden');await expect(browseOrder).toBeDisabled();await page.getByText('Compare memories (2/4)').click();
@@ -811,11 +814,12 @@ test('memory keyword results page without losing selections',async({page})=>{
   await expect(page.locator('.recall-item')).toHaveCount(1);expect(embeddingCalls).toBe(27);
   await page.getByRole('button',{name:'Previous memory results'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(25);expect(embeddingCalls).toBe(27);
-  await page.getByLabel('Search saved memories').fill('orchard');
+  await page.getByLabel('Keyword matching').selectOption('phrase');await page.getByLabel('Matching signals').selectOption('both');
+  await page.getByLabel('Search saved memories').fill('chard');
   await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect.poll(()=>embeddingCalls).toBe(28);
   await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
-  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await expect(page.locator('.recall-item')).toHaveCount(25);await expect(page.getByText(/Matching signals: phrase matched/).first()).toBeVisible();
   await page.getByRole('button',{name:'Next memory results'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(1);
   modelEpoch=2;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));

@@ -110,3 +110,11 @@ test('semantic search can retrieve a bounded full ranking with one query embeddi
   assert.equal(results.length,120);assert.equal(queries,1);assert.equal(results[0].id,'item-000');assert.equal(results[119].id,'item-119');
   index.dispose();
 });
+
+test('hybrid phrase mode matches text without additional embeddings',async()=>{
+  let queries=0;const local={...adapter,embed:async(_text,{purpose})=>{if(purpose==='query')queries++;return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'tokyo',text:'東京都の地図'},{id:'other',text:'unrelated'}]});
+  await assert.rejects(index.search('東京',{keywordMode:'invalid'}),/keyword mode/);assert.equal(queries,0);
+  const results=await index.search('東京',{keywordMode:'phrase',matchMode:'both',includeDetails:true});
+  assert.deepEqual(results.map(item=>item.id),['tokyo']);assert.equal(results[0].keywordCoverage,1);assert.equal(queries,1);index.dispose();
+});
