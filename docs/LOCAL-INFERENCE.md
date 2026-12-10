@@ -35,3 +35,5 @@ The proxy concurrency regression covers both successful completion and client di
 Local chat and embedding attempts that pass authorization and reach quota accounting are counted even if the gateway then rejects them because both local inference leases are occupied. The response says that the attempt counted; the engine has not received that lease-rejected request. Discovery and synthetic checks use their own ordering and should not be inferred from this message.
 
 Schema 35 adds the cloud provider administration lease pool without rewriting existing local leases. Stop all Watcher processes before upgrading, back up the database and key, then restart the upgraded processes together. Older builds reject schema 35. As with the local pool, a process paused past its lease expiry can temporarily exceed the limit when it resumes.
+
+A deterministic socket fixture also verifies that a broken local chat stream releases its shared lease and allows a subsequent request. This covers the tested disconnect path, not all engine or network failures.

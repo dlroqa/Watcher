@@ -107,3 +107,20 @@ test('restored embedding authorization cannot release an in-flight result',async
     assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   }finally{release?.();await app.close();other.close();engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
+
+test('a broken local engine stream releases its lease for the next request',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-local-broken-')),socket=join(dir,'engine.sock');let calls=0;
+  const engine=createServer(async(req,res)=>{for await(const _chunk of req){}calls++;res.writeHead(200,{'content-type':'text/event-stream'});if(calls===1){res.write('data: partial\n\n');setTimeout(()=>res.destroy(),25);}else res.end('data: [DONE]\n\n');});
+  engine.listen(socket);await once(engine,'listening');const db=openDatabase(':memory:'),app=buildApp(db,{localInferenceSocket:socket});
+  try{
+    const user=await createUser(db,'local-broken-user','local-broken-password');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('local','Local','local-socket','');db.prepare('INSERT INTO local_providers VALUES(?)').run('local');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','local','fixture');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},payload={model:'model',messages:[{role:'user',content:'hello'}]};
+    let timeout;const finished=app.inject({method:'POST',url:'/api/chat/completions',headers,payload}).then(()=>true,()=>true);
+    try{assert.equal(await Promise.race([finished,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),2000);})]),true);}finally{clearTimeout(timeout);}
+    const deadline=Date.now()+2000;while(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+    const next=await app.inject({method:'POST',url:'/api/chat/completions',headers,payload});assert.equal(next.statusCode,200);assert.match(next.body,/\[DONE\]/);assert.equal(calls,2);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
+  }finally{await app.close();engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
