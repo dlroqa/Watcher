@@ -318,3 +318,20 @@ test('batch imports are encrypted, atomic and reject collisions and key changes'
   });
   expect(result).toEqual({collision:true,duplicate:true,overflow:true,rotated:true,ids:['existing','one','two'],existing:{text:'existing'},one:{text:'private first'},two:{text:'private second'},late:null,plaintext:false});
 });
+
+test('in-flight writes, backups and rotations reject a same-instance key change',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),subtle=crypto.subtle;
+    const pauseOnce=method=>{const original=subtle[method];let started,release;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});Object.defineProperty(subtle,method,{configurable:true,value:function(...args){delete subtle[method];started();return gate.then(()=>original.apply(this,args));}});return {ready,release,cleanup:()=>{release();delete subtle[method];}};};
+    const vault=await createMemoryVault('race','original vault passphrase');await vault.put('existing',{text:'preserved'});
+    let pause=pauseOnce('encrypt'),writeRejected;try{const pending=vault.put('late',{text:'old key'}).then(()=>false,()=>true);await pause.ready;await vault.changePassphrase('second vault passphrase');pause.release();writeRejected=await pending;}finally{pause.cleanup();}
+    pause=pauseOnce('digest');let backupRejected;try{const pending=vault.exportBackup().then(()=>false,()=>true);await pause.ready;await vault.changePassphrase('third vault passphrase');pause.release();backupRejected=await pending;}finally{pause.cleanup();}
+    const existing=await vault.get('existing'),late=await vault.get('late');vault.lock();const reopened=await unlockMemoryVault('race','third vault passphrase'),after=await reopened.get('existing');reopened.lock();
+    const empty=await createMemoryVault('empty-race','original vault passphrase');pause=pauseOnce('deriveKey');let rotationRejected;try{const pending=empty.changePassphrase('losing vault passphrase').then(()=>false,()=>true);await pause.ready;await empty.changePassphrase('winning vault passphrase');pause.release();rotationRejected=await pending;}finally{pause.cleanup();}empty.lock();
+    const winner=await unlockMemoryVault('empty-race','winning vault passphrase');winner.lock();let loserRejected=false;try{const loser=await unlockMemoryVault('empty-race','losing vault passphrase');loser.lock();}catch{loserRejected=true;}
+    return {writeRejected,backupRejected,rotationRejected,loserRejected,existing,late,after};
+  });
+  expect(result).toEqual({writeRejected:true,backupRejected:true,rotationRejected:true,loserRejected:true,existing:{text:'preserved'},late:null,after:{text:'preserved'}});
+});

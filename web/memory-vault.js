@@ -109,15 +109,16 @@ class MemoryVault{
   #db;#account;#key;#channel;#stamp;
   constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=openChannel();}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
+  #assertKey(key,stamp){if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');}
   onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};try{this.#channel?.addEventListener('message',handler);}catch{}return ()=>{try{this.#channel?.removeEventListener('message',handler);}catch{}};}
   #notify(){if(!this.#channel){announce(this.#account);return;}try{this.#channel.postMessage({type:'changed',account:this.#account});}catch{}}
   lock(){this.#key=null;closeChannel(this.#channel);this.#channel=null;this.#db.close();}
   async put(id,value){
-    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
+    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked(),stamp=this.#stamp;
     let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
-    const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
-    await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp);this.#notify();
+    const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#assertKey(key,stamp);
+    await writeMemory(this.#db,this.#account,id,encrypted,stamp);this.#notify();
   }
   async putNewMany(entries){
     const key=this.#unlocked(),stamp=this.#stamp;
@@ -136,15 +137,15 @@ class MemoryVault{
     await writeNewMemories(this.#db,this.#account,records,stamp);this.#notify();
   }
   async replace(id,expected,value){
-    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
+    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked(),stamp=this.#stamp;
     let expectedText,text;try{expectedText=JSON.stringify(expected);text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof expectedText!=='string'||typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
-    const record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
+    const record=await get(this.#db,'records',[this.#account,id]);this.#assertKey(key,stamp);
     if(!record)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
     let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
-    this.#unlocked();if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
-    const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
-    await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp,JSON.stringify(packed(record)));this.#notify();
+    this.#assertKey(key,stamp);if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#assertKey(key,stamp);
+    await writeMemory(this.#db,this.#account,id,encrypted,stamp,JSON.stringify(packed(record)));this.#notify();
   }
   async get(id){
     identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
@@ -152,23 +153,23 @@ class MemoryVault{
     try{const text=decoder.decode(await decrypt(key,this.#account,id,record));this.#unlocked();return JSON.parse(text);}catch{throw new Error('Memory could not be decrypted');}
   }
   async deleteIfUnchanged(id,expected){
-    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();
+    identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked(),stamp=this.#stamp;
     let expectedText;try{expectedText=JSON.stringify(expected);}catch{throw new Error('Memory must be JSON serializable');}
     if(typeof expectedText!=='string')throw new Error('Memory must be JSON serializable');
-    const record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
+    const record=await get(this.#db,'records',[this.#account,id]);this.#assertKey(key,stamp);
     if(!record)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
     let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
-    this.#unlocked();if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
-    await deleteMemory(this.#db,this.#account,id,this.#stamp,JSON.stringify(packed(record)));this.#notify();
+    this.#assertKey(key,stamp);if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+    await deleteMemory(this.#db,this.#account,id,stamp,JSON.stringify(packed(record)));this.#notify();
   }
   async delete(id){identifier(id);this.#unlocked();await deleteMemory(this.#db,this.#account,id,this.#stamp);this.#notify();}
   async changePassphrase(password){
-    newPassphrase(password);const oldKey=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
-    if(safeStamp(vault)!==this.#stamp)throw new Error('Vault key changed; unlock again.');
+    newPassphrase(password);const oldKey=this.#unlocked(),stamp=this.#stamp,{vault,records}=await snapshot(this.#db,this.#account);this.#assertKey(oldKey,stamp);
+    if(safeStamp(vault)!==stamp)throw new Error('Vault key changed; unlock again.');
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await keyFor(password,salt),replacements=[];
     for(const record of records){let plaintext;try{plaintext=await decrypt(oldKey,this.#account,record.id,record);}catch{throw new Error('Memory could not be decrypted; passphrase unchanged.');}const encrypted=await encrypt(key,this.#account,record.id,plaintext);replacements.push({account:this.#account,id:record.id,...encrypted});}
     const verifier=await encrypt(key,this.#account,'$verifier',encoder.encode('watcher-memory-vault-v1')),metadata={account:this.#account,version:1,salt,iterations:ITERATIONS,...verifier};
-    this.#unlocked();await commitRotation(this.#db,this.#account,this.#stamp,records,metadata,replacements);
+    this.#assertKey(oldKey,stamp);await commitRotation(this.#db,this.#account,stamp,records,metadata,replacements);
     if(!this.#key){
       // The transaction can commit after lock closes the database and channel.
       // Announce the change, but never restore a key to the locked instance.
@@ -181,11 +182,11 @@ class MemoryVault{
     this.#unlocked();return new Promise((resolve,reject)=>{const ids=[],tx=this.#db.transaction('records'),range=IDBKeyRange.bound([this.#account,''],[this.#account,[]],false,true),request=tx.objectStore('records').openKeyCursor(range);request.onsuccess=()=>{if(!this.#key){reject(new Error('Vault is locked'));return;}const cursor=request.result;if(cursor){ids.push(cursor.primaryKey[1]);cursor.continue();}else resolve(ids);};request.onerror=()=>reject(request.error);});
   }
   async exportBackup(){
-    const key=this.#unlocked(),{vault,records}=await snapshot(this.#db,this.#account);this.#unlocked();
-    if(safeStamp(vault)!==this.#stamp)throw new Error('Vault key changed; unlock again.');
+    const key=this.#unlocked(),stamp=this.#stamp,{vault,records}=await snapshot(this.#db,this.#account);this.#assertKey(key,stamp);
+    if(safeStamp(vault)!==stamp)throw new Error('Vault key changed; unlock again.');
     const payload=JSON.stringify({account:this.#account,version:vault.version,iterations:vault.iterations,salt:base64(vault.salt),verifier:packed(vault),records:records.map(record=>({id:record.id,...packed(record)}))});
     if(payload.length>MAX_BACKUP-1024)throw new Error('Vault backup limit exceeded');
-    const digest=await crypto.subtle.digest('SHA-256',encoder.encode(payload)),seal=await encrypt(key,this.#account,'$backup',digest);this.#unlocked();
+    const digest=await crypto.subtle.digest('SHA-256',encoder.encode(payload)),seal=await encrypt(key,this.#account,'$backup',digest);this.#assertKey(key,stamp);
     const backup=JSON.stringify({format:'watcher-memory-backup-v1',payload,seal:packed(seal)});if(encoder.encode(backup).length>MAX_BACKUP)throw new Error('Vault backup limit exceeded');return backup;
   }
 }
