@@ -47,7 +47,7 @@ test('older synthetic evidence is not treated as verified under stricter checks'
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','cipher');
     db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v8','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch,64,0])).digest('hex');
+    const oldHash=createHash('sha256').update(JSON.stringify(['chat-stream-v9','provider','fixture','https://example.com/v1/chat/completions','cipher',0,'max_tokens','',epoch,64,0])).digest('hex');
     db.prepare('INSERT INTO model_checks VALUES(?,?,?)').run('model',oldHash,Date.now());
     const response=await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers});
     assert.equal(response.statusCode,200);assert.deepEqual(response.json().models[0].capabilities.verified,[]);assert.equal(response.json().models[0].capabilities.checkedAt,null);
@@ -113,6 +113,12 @@ test('administrator confirms a bounded model check and records only matching evi
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,1);
     let models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;
     assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);assert.ok(models[0].capabilities.checkedAt);
+    const modelUrl=`/api/admin/providers/${id}/models/${model}`;
+    await app.inject({method:'PATCH',url:modelUrl,headers:ah,payload:{enabled:false}});await app.inject({method:'PATCH',url:modelUrl,headers:ah,payload:{enabled:true}});
+    models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,[]);
+    assert.equal((await app.inject({method:'POST',url,headers:ah,payload:{confirm:true}})).statusCode,200);
+    models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);
+
     await app.inject({method:'PUT',url:'/api/admin/settings',headers:ah,payload:{maxOutputTokens:1}});
     await app.inject({method:'PUT',url:'/api/admin/settings',headers:ah,payload:{maxOutputTokens:2048}});
     models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,[]);
@@ -166,8 +172,8 @@ test('large authorized model listings retain scoped declarations and current che
     db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-0','chat');
     db.prepare('INSERT INTO model_capabilities VALUES(?,?)').run('model-1100','vision');
     const epoch=db.prepare('SELECT epoch FROM provider_security_epochs WHERE provider_id=?').get('provider').epoch;
-    const fingerprint=model=>createHash('sha256').update(JSON.stringify(['chat-stream-v9','provider',model,endpoint,credential,0,'max_tokens','',epoch,64,0])).digest('hex');
-    const check=db.prepare('INSERT INTO model_checks VALUES(?,?,?)');check.run('model-0',fingerprint('name-0'),123);check.run('model-1','stale',124);check.run('model-1100',fingerprint('name-1100'),125);
+    const fingerprint=(model,id)=>createHash('sha256').update(JSON.stringify(['chat-stream-v10','provider',model,endpoint,credential,0,'max_tokens','',epoch,db.prepare('SELECT epoch FROM model_security_epochs WHERE model_id=?').get(id).epoch,64,0])).digest('hex');
+    const check=db.prepare('INSERT INTO model_checks VALUES(?,?,?)');check.run('model-0',fingerprint('name-0','model-0'),123);check.run('model-1','stale',124);check.run('model-1100',fingerprint('name-1100','model-1100'),125);
     const response=await app.inject({method:'GET',url:'/api/models',headers:uh});assert.equal(response.statusCode,200);assert.doesNotMatch(response.body,/private-fixture-ciphertext/);
     const models=response.json().models;assert.equal(models.length,1100);assert.equal(models.some(model=>model.id==='model-1100'),false);
     assert.deepEqual(models.find(model=>model.id==='model-0').capabilities,{declared:['chat'],verified:['streaming_chat'],checkedAt:123});
