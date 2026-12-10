@@ -758,8 +758,8 @@ test('memory keyword results page without losing selections',async({page})=>{
   await page.getByLabel('Search saved memories').fill('missing');
   await expect(page.getByText('No matching memories.')).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Memory search pages'})).toHaveCount(0);
-  let embeddingCalls=0;
-  await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture',model_id:'test',epoch:1}]})}));
+  let embeddingCalls=0,modelEpoch=1;
+  await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture',model_id:'test',epoch:modelEpoch}]})}));
   await page.route('**/api/memory/embeddings',route=>{embeddingCalls++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({epoch:1,embedding:[1,0]})});});
   await page.route('**/api/usage',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:0,limit:100})}));
   await page.getByRole('button',{name:'Load local embedding models'}).click();
@@ -772,4 +772,14 @@ test('memory keyword results page without losing selections',async({page})=>{
   await expect(page.locator('.recall-item')).toHaveCount(1);expect(embeddingCalls).toBe(27);
   await page.getByRole('button',{name:'Previous memory results'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(25);expect(embeddingCalls).toBe(27);
+  await page.getByLabel('Search saved memories').fill('orchard');
+  await page.getByRole('button',{name:'Search with semantic index'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(25);expect(embeddingCalls).toBe(28);
+  await page.getByRole('button',{name:'Next memory results'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(1);
+  modelEpoch=2;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('alert')).toContainText('Embedding model changed');
+  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await expect(page.getByRole('button',{name:'Previous memory results'})).toBeDisabled();
+  expect(embeddingCalls).toBe(28);
 });
