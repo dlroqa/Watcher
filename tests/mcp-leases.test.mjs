@@ -39,3 +39,27 @@ test('separate Watcher instances share the outbound MCP concurrency ceiling',asy
     assert.equal(first.prepare('SELECT count(*) AS count FROM mcp_leases').get().count,0);
   }finally{releaseFirst?.();releaseSecond?.();await appA.close();await appB.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('capacity rejection preserves approval and quota until a slot is available',async()=>{
+  const tool={name:'fixture',inputSchema:{type:'object'}};let calls=0;
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:{content:[{type:'text',text:'ok'}]}};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('fixture','Fixture','https://example.com/mcp');
+    db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    const discovered=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/tools',headers,payload:{}});assert.equal(discovered.statusCode,200);
+    const details={name:'fixture',arguments:{},reviewHash:discovered.json().tools[0].reviewHash};
+    const approval=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/approvals',headers,payload:details});assert.equal(approval.statusCode,201);
+    const payload={...details,approval:approval.json().approval},a=acquireMcpLease(db),b=acquireMcpLease(db);assert.ok(a&&b);
+    const blocked=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/call',headers,payload});
+    assert.equal(blocked.statusCode,429);assert.equal(blocked.json().code,'mcp_capacity');assert.match(blocked.json().error,/not called/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,1);assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_usage').get().n,0);assert.equal(calls,0);
+    releaseMcpLease(db,a);
+    assert.equal((await app.inject({method:'POST',url:'/api/mcp-connections/fixture/call',headers,payload})).statusCode,200);
+    assert.equal(db.prepare('SELECT calls FROM mcp_usage WHERE user_id=?').get(user.id).calls,1);assert.equal(calls,1);
+    assert.equal((await app.inject({method:'POST',url:'/api/mcp-connections/fixture/call',headers,payload})).statusCode,409);assert.equal(calls,1);
+    releaseMcpLease(db,b);assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_leases').get().n,0);
+  }finally{await app.close();}
+});

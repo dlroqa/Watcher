@@ -15,7 +15,7 @@ import {createMcpClient} from './mcp-client.mjs';
 import {createMcpTransport} from './mcp-transport.mjs';
 import {validateMcpArguments} from './mcp-schema.mjs';
 import {validHeaderCredential} from './header-credential.mjs';
-import {acquireMcpLease,releaseMcpLease} from './mcp-leases.mjs';
+import {acquireMcpLease,acquireMcpLeaseInTransaction,releaseMcpLease} from './mcp-leases.mjs';
 import {Transform} from 'node:stream';
 import {randomUUID,randomBytes,createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -464,9 +464,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const getConnection=()=>db.prepare('SELECT c.id,c.endpoint,c.credential_ciphertext,COALESCE(e.epoch,0) AS epoch,COALESCE(ce.epoch,0) AS connection_epoch FROM mcp_connections c JOIN mcp_grants g ON g.connection_id=c.id JOIN users u ON u.id=g.user_id LEFT JOIN mcp_grant_epochs e ON e.connection_id=g.connection_id AND e.user_id=g.user_id LEFT JOIN mcp_connection_epochs ce ON ce.connection_id=c.id WHERE c.id=? AND u.id=? AND u.suspended=0').get(request.params.id,user.id);
     const connection=getConnection();
     if(!connection)return reply.code(404).send({error:'Connection unavailable'});
-    if(activeMcpChecks>=2)return reply.code(429).send({error:'Too many MCP requests in progress'});
+    if(activeMcpChecks>=2)return reply.code(429).send({error:'MCP capacity is full; the tool was not called. Try again later.',code:'mcp_capacity'});
     let credential;try{if(connection.credential_ciphertext)credential=decryptCredential(connection.credential_ciphertext,`mcp:${connection.id}`);}catch{return reply.code(503).send({error:'Connection credential is unavailable'});}
-    const day=new Date().toISOString().slice(0,10);
+    const day=new Date().toISOString().slice(0,10);let lease;
     db.exec('BEGIN IMMEDIATE');
     try{
       const current=getConnection();
@@ -480,11 +480,11 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.prepare('INSERT OR IGNORE INTO mcp_usage(user_id,day,calls) VALUES(?,?,0)').run(user.id,day);
       const count=db.prepare('UPDATE mcp_usage SET calls=calls+1 WHERE user_id=? AND day=? AND calls<?').run(user.id,day,MCP_DAILY_LIMIT);
       if(!count.changes){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily MCP call limit reached'});}
+      lease=acquireMcpLeaseInTransaction(db);
+      if(!lease){db.exec('ROLLBACK');return reply.code(429).send({error:'MCP capacity is full; the tool was not called. Try again later.',code:'mcp_capacity'});}
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(user.id,`mcp.call:${connection.id}:${body.name}`,Date.now());
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
-    const lease=acquireMcpLease(db);
-    if(!lease)return reply.code(429).send({error:'Too many MCP requests in progress'});
     activeMcpChecks++;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000),detach=cancelOnDisconnect(reply,controller),stopWatching=watchMcpAccess(db,token,user.id,connection,getConnection,controller);let client;
     try{

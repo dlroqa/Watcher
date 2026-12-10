@@ -614,6 +614,9 @@ test('administrator creates an account through the interface',async({page},testI
   const failedCall=route=>route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture network failure'})});await page.route('**/api/mcp-connections/*/call',failedCall);
   await page.getByLabel('Tool arguments').fill('{}');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
   await expect(page.getByRole('alert')).toContainText('Fixture network failure');await expect(page.getByRole('alert')).toContainText('remote tool may already have completed');await page.unroute('**/api/mcp-connections/*/call',failedCall);
+  const fullCapacity=route=>route.fulfill({status:429,contentType:'application/json',body:JSON.stringify({error:'MCP capacity is full; the tool was not called. Try again later.',code:'mcp_capacity'})});await page.route('**/api/mcp-connections/*/call',fullCapacity);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();
+  await expect(page.getByRole('alert')).toHaveText('MCP capacity is full; the tool was not called. Try again later.');await page.unroute('**/api/mcp-connections/*/call',fullCapacity);
   const failedApproval=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture approval failure'})});await page.route('**/api/mcp-connections/*/approvals',failedApproval);
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Review and run'}).click();await expect(page.getByRole('alert')).toHaveText('Fixture approval failure');await page.unroute('**/api/mcp-connections/*/approvals',failedApproval);
   await page.getByLabel('Tool arguments').fill('{"fail":true}');
