@@ -9,6 +9,7 @@ import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {acquireLocalLease,releaseLocalLease} from '../server/local-inference-leases.mjs';
+import {acquireProviderAdminLease,releaseProviderAdminLease} from '../server/provider-admin-leases.mjs';
 
 test('administrator registers an operator-bound local provider without credentials',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'watcher-local-api-')),socket=join(dir,'engine.sock');let seen,chatCalls=0;
@@ -31,7 +32,9 @@ test('administrator registers an operator-bound local provider without credentia
     const chat={method:'POST',url:'/api/chat/completions',headers:uh,payload:{model,messages:[{role:'user',content:'hello'}]}};
     assert.equal((await app.inject(chat)).statusCode,404);
     await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers:ah,payload:{enabled:true}});
+    const cloudA=acquireProviderAdminLease(db),cloudB=acquireProviderAdminLease(db);assert.ok(cloudA&&cloudB);
     const discovery=await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah});assert.equal(discovery.statusCode,200);assert.deepEqual(discovery.json().models,['fixture','other']);
+    releaseProviderAdminLease(db,cloudA);releaseProviderAdminLease(db,cloudB);
     assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:ah,payload:{after:'fixture',expectedEpoch:discovery.json().configEpoch}})).statusCode,400);
     const result=await app.inject(chat);assert.equal(result.statusCode,200);assert.match(result.body,/local/);
     assert.equal(seen.url,'/v1/chat/completions');assert.equal(seen.authorization,undefined);assert.equal(seen.body.model,'fixture');

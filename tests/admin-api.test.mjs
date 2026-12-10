@@ -40,6 +40,7 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     assert.equal((await app.inject({method:'GET',url,headers:uh})).statusCode,403);
     const now=Date.now();db.prepare('INSERT INTO local_inference_leases VALUES(?,?)').run('active',now+60000);db.prepare('INSERT INTO local_inference_leases VALUES(?,?)').run('expired',now-1);
     db.prepare('INSERT INTO mcp_leases VALUES(?,?)').run('active-mcp',now+60000);
+    db.prepare('INSERT INTO provider_admin_leases VALUES(?,?)').run('active-cloud',now+60000);db.prepare('INSERT INTO provider_admin_leases VALUES(?,?)').run('expired-cloud',now-1);
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','name','https://secret.example','ciphertext');
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('empty','empty','https://example.com','');
     db.prepare('INSERT INTO providers VALUES(?,?,?,?,0)').run('disabled','disabled','https://example.com','');
@@ -52,7 +53,7 @@ test('operational summary is admin-only, omits sensitive configuration and ignor
     usage.run(admin.id,day,3);usage.run(user.id,day,2);usage.run(user.id,previousDay,99);mcp.run(user.id,day,4);mcp.run(admin.id,previousDay,99);
     const response=await app.inject({method:'GET',url,headers:ah});assert.equal(response.statusCode,200);assert.equal(response.headers['cache-control'],'no-store');
     const {asOf,...snapshot}=response.json();assert.ok(Date.parse(asOf)>=now&&Date.parse(asOf)<=Date.now());
-    assert.deepEqual(snapshot,{stage:'pre-alpha',schema:34,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeMcpLeases:1,enabledProviders:2,enabledModels:1,providersWithoutEnabledModels:1,enabledRestrictedModelsWithoutActiveGrants:0,enabledLocalProvidersWithoutSocket:0,configuredMcpConnections:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
+    assert.deepEqual(snapshot,{stage:'pre-alpha',schema:35,localSocketConfigured:true,localEmbeddingsEnabled:true,activeLocalLeases:1,activeProviderAdminLeases:1,activeMcpLeases:1,enabledProviders:2,enabledModels:1,providersWithoutEnabledModels:1,enabledRestrictedModelsWithoutActiveGrants:0,enabledLocalProvidersWithoutSocket:0,configuredMcpConnections:1,usageDay:day,inferenceRequests:5,mcpToolCalls:4});
     assert.doesNotMatch(response.body,/fixture\.sock|secret\.example|private\.example|private-name|ciphertext|username/);
   }finally{await app.close();}
 });

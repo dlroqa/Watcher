@@ -6,6 +6,7 @@ import {openProviderStream,openProviderModels} from './outbound.mjs';
 import {createOpenAIProvider,createLocalProvider,formatChatRequest,validateProviderDetails as providerDetails,validateLocalDetails} from './openai-provider.mjs';
 import {createLocalInferenceTransport,MAX_LOCAL_REQUEST_BYTES,maxLocalMessagesBytes} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
+import {acquireProviderAdminLease,releaseProviderAdminLease} from './provider-admin-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
 import {validModelId,validDiscoveryPath} from './model-discovery.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
@@ -204,6 +205,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     try{const snapshot={stage:'pre-alpha',asOf:new Date(now).toISOString(),schema:db.prepare('SELECT max(version) AS version FROM schema_migrations').get().version,
       localSocketConfigured:!!localTransport,localEmbeddingsEnabled:!!localTransport&&enableLocalEmbeddings===true,
       activeLocalLeases:db.prepare('SELECT count(*) AS count FROM local_inference_leases WHERE expires_at>?').get(now).count,
+      activeProviderAdminLeases:db.prepare('SELECT count(*) AS count FROM provider_admin_leases WHERE expires_at>?').get(now).count,
       activeMcpLeases:db.prepare('SELECT count(*) AS count FROM mcp_leases WHERE expires_at>?').get(now).count,
       enabledProviders:db.prepare('SELECT count(*) AS count FROM providers WHERE enabled=1').get().count,
       enabledModels:db.prepare('SELECT count(*) AS count FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1').get().count,
@@ -758,7 +760,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let credential;if(!config.is_local&&config.credential_ciphertext)try{credential=decryptCredential(config.credential_ciphertext,config.provider_id);}catch{return reply.code(503).send({error:'Provider credential is unavailable'});}
     const retry=consumeAuthAttempt(db,'provider-model-check',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many model checks; try again later'});
-    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
+    const lease=config.is_local?acquireLocalLease(db):acquireProviderAdminLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
     const policy=checkPolicy(),controller=new AbortController(),detach=cancelOnDisconnect(reply,controller),deadline=setTimeout(()=>controller.abort(),15000),fingerprint=checkFingerprint(config,policy);
     const getRoleEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM admin_role_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch,roleEpoch=getRoleEpoch();
     const stillAuthorized=()=>{const user=sessionUser(db,token),current=checkConfiguration(config.id);return !controller.signal.aborted&&!!user&&user.id===request.adminUser.id&&user.role==='admin'&&getRoleEpoch()===roleEpoch&&!!current&&!!current.model_enabled&&!!current.provider_enabled&&current.epoch===config.epoch&&current.provider_epoch===config.provider_epoch&&checkFingerprint(current)===fingerprint;};
@@ -776,7 +778,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         db.exec('COMMIT');return {status:'ok',capability:'streaming_chat',checkedAt};
       }catch(error){db.exec('ROLLBACK');throw error;}
     }catch(error){return reply.code(502).send({error:'Model check failed; review provider settings and try again',code:providerErrorCode(error)});}
-    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
+    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();(config.is_local?releaseLocalLease:releaseProviderAdminLease)(db,lease);}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{
     const body=request.body??{};
@@ -794,7 +796,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     }
     const retry=consumeAuthAttempt(db,'provider-model-discovery',request.adminUser.id);
     if(retry)return reply.header('retry-after',String(retry)).code(429).send({error:'Too many discovery requests; try again later'});
-    const lease=acquireLocalLease(db);if(!lease)return reply.code(429).send({error:'Too many local inference requests in progress'});
+    const lease=provider.is_local?acquireLocalLease(db):acquireProviderAdminLease(db);if(!lease)return reply.code(429).send({error:'Too many provider requests in progress'});
     const controller=new AbortController(),detach=cancelOnDisconnect(reply,controller),token=cookies(request.headers.cookie)[sessionCookie],deadline=setTimeout(()=>controller.abort(),15000);
     const getRoleEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM admin_role_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch,roleEpoch=getRoleEpoch();
     const stillAuthorized=()=>{const user=sessionUser(db,token),current=getProvider();return user?.id===request.adminUser.id&&user.role==='admin'&&getRoleEpoch()===roleEpoch&&current?.enabled&&current.epoch===provider.epoch;};
@@ -805,7 +807,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
       return {...page,configEpoch:provider.epoch};
     }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
-    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();releaseLocalLease(db,lease);}
+    finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();(provider.is_local?releaseLocalLease:releaseProviderAdminLease)(db,lease);}
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
     const model=request.body?.model;

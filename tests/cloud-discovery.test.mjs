@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {Readable} from 'node:stream';
+import {acquireLocalLease,releaseLocalLease} from '../server/local-inference-leases.mjs';
+import {acquireProviderAdminLease,releaseProviderAdminLease} from '../server/provider-admin-leases.mjs';
 import {openDatabase} from '../server/database.mjs';
 import {createUser,issueSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
@@ -80,4 +83,23 @@ test('administrator configures a same-origin discovery path for a nonstandard en
     assert.equal((await app.inject({method:'PUT',url:pathUrl,headers:ah,payload:{path:null}})).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:discover,headers:ah})).statusCode,501);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
+test('cloud provider checks have bounded capacity independent of local inference',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>['fixture'],providerStream:async()=>Readable.from(['data: {"choices":[{"delta":{"content":"READY"}}]}\n\ndata: [DONE]\n\n'])});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('cloud','Cloud','https://example.com/v1/chat/completions','');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','cloud','fixture');
+    const localA=acquireLocalLease(db),localB=acquireLocalLease(db);assert.ok(localA&&localB);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers/cloud/discover',headers})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers/cloud/models/model/check',headers,payload:{confirm:true}})).statusCode,200);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM provider_admin_leases').get().n,0);
+    releaseLocalLease(db,localA);releaseLocalLease(db,localB);
+    const cloudA=acquireProviderAdminLease(db),cloudB=acquireProviderAdminLease(db);assert.ok(cloudA&&cloudB);assert.equal(acquireProviderAdminLease(db),null);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers/cloud/discover',headers})).statusCode,429);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers/cloud/models/model/check',headers,payload:{confirm:true}})).statusCode,429);
+    assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,1);
+    releaseProviderAdminLease(db,cloudA);releaseProviderAdminLease(db,cloudB);
+  }finally{await app.close();}
 });
