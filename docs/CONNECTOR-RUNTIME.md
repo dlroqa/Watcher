@@ -61,3 +61,5 @@ MCP tools may declare an output schema. Watcher shows the bounded, untrusted dec
 The official MCP SDK interoperability fixture also advertises an output schema and returns a structured result. It exercises schema preflight and validation against SDK-generated schemas over JSON and SSE for both supported protocol versions. This fixture tests protocol and schema interoperability; the separate deterministic gateway tests exercise approval binding and result rejection.
 
 Administration displays directional formatting controls in existing MCP connection names as visible code-point markers, including access labels and deletion confirmations. The saved name and connection identifiers are unchanged. New connection names reject these controls, but legacy records are retained; markers do not prevent every misleading name.
+
+The manual MCP screen checks cancellation again after discovery, approval, and tool responses arrive. A late approval does not trigger a tool call after Stop; a late tool result is discarded. If a call was sent, cancellation cannot establish or undo its remote outcome.
