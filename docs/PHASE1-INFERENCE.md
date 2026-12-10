@@ -55,3 +55,5 @@ New model registrations, discovered IDs and pagination cursors reject unpaired U
 Synthetic streaming checks require at least one non-whitespace text character. Earlier check evidence is invalidated under this stricter rule and must be rerun; a successful check remains a limited synthetic observation, not a guarantee of provider behavior.
 
 The administrator interface permits one model discovery request at a time per provider and offers a stop control. Stopping preserves existing results, if any, and discards a late response; changing provider configuration or leaving the interface also signals cancellation and clears stale results. Cancellation is best effort and cannot undo a request already received by the provider.
+
+Administrators can stop an in-progress synthetic model check. Watcher signals cancellation and does not report success for a response received after the stop; the provider may already have received the prompt, and the attempt may have counted against quota or incurred charges. A check could finish server-side just before cancellation, so refresh the administration screen to inspect any saved evidence.
