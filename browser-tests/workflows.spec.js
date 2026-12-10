@@ -774,7 +774,9 @@ test('memory keyword results page without losing selections',async({page})=>{
   await expect(page.locator('.recall-item')).toHaveCount(25);expect(embeddingCalls).toBe(27);
   await page.getByLabel('Search saved memories').fill('orchard');
   await page.getByRole('button',{name:'Search with semantic index'}).click();
-  await expect(page.locator('.recall-item')).toHaveCount(25);expect(embeddingCalls).toBe(28);
+  await expect.poll(()=>embeddingCalls).toBe(28);
+  await expect(page.getByText('Semantic results are ranked suggestions, not proof of relevance. Review each memory before adding it to your draft.')).toBeVisible();
+  await expect(page.locator('.recall-item')).toHaveCount(25);
   await page.getByRole('button',{name:'Next memory results'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(1);
   modelEpoch=2;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
