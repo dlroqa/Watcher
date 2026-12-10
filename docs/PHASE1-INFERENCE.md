@@ -65,3 +65,5 @@ Returning from administration refreshes the authorized model list using the same
 Administration and local embedding model selection display directional formatting controls in provider names and existing model IDs as visible code-point markers. This changes display and confirmation text only; saved names, model IDs and requests retain the original values. Visible markers do not prevent all misleading or confusable names.
 
 If an upstream chat stream closes without ending or reporting an error, the gateway terminates the downstream response and releases its resources. The browser treats a stream without its completion marker as incomplete; an upstream provider may already have processed the request.
+
+New and edited cloud-provider names, new local-provider names, and new MCP connection names reject control and directional formatting characters and unpaired Unicode surrogates. Existing names are not rewritten; administrators must choose a valid name when editing an older cloud provider with such a name. Other deceptive or confusable names remain possible.

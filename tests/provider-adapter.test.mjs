@@ -25,11 +25,15 @@ test('provider adapters validate configuration and keep local credentials isolat
   const cloud=createOpenAIProvider(async()=>{}, {discover:async(endpoint,options)=>{cloudSeen={endpoint,...options};return ['cloud-model'];}});
   assert.deepEqual(cloud.validateConfiguration({name:' Cloud ',endpoint:'https://example.com/v1/chat/completions'}),{name:'Cloud',endpoint:'https://example.com/v1/chat/completions'});
   assert.throws(()=>cloud.validateConfiguration({name:'Cloud',endpoint:'http://127.0.0.1'}));
+  for(const name of ['line\nbreak','name\u202econtrol','bad\ud800'])assert.throws(()=>cloud.validateConfiguration({name,endpoint:'https://example.com'}),/Invalid provider/);
+  assert.equal(cloud.validateConfiguration({name:'東京 🌱',endpoint:'https://example.com'}).name,'東京 🌱');
   const signal=new AbortController().signal;
   assert.deepEqual(await cloud.discover({endpoint:'https://example.com/v1/chat/completions',credential:'cloud-secret',authMode:'x-api-key',signal}),{models:['cloud-model'],hasMore:null,nextAfter:null});
   assert.equal(cloudSeen.endpoint,'https://example.com/v1/models');assert.equal(cloudSeen.credential,'cloud-secret');assert.equal(cloudSeen.authMode,'x-api-key');
   const transport=async options=>{localSeen=options;return 'stream';};transport.discover=async()=>['local-model'];
   const local=createLocalProvider(transport);
+  for(const name of ['line\nbreak','name\u202econtrol','bad\ud800'])assert.throws(()=>local.validateConfiguration({type:'local-socket',name}),/Invalid local provider/);
+  assert.equal(local.validateConfiguration({type:'local-socket',name:'東京 🌱'}).name,'東京 🌱');
   assert.deepEqual(local.validateConfiguration({type:'local-socket',name:' Local '}),{name:'Local'});
   assert.throws(()=>local.validateConfiguration({type:'local-socket',name:'Local',endpoint:'http://127.0.0.1'}));
   assert.deepEqual(await local.discover({signal,credential:'must-not-leak'}),{models:['local-model'],hasMore:null,nextAfter:null});

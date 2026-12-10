@@ -20,6 +20,7 @@ test('administrator registers an operator-bound local provider without credentia
     const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),ah=headers(admin.id),uh=headers(user.id);
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:uh,payload:{type:'local-socket',name:'Local'}})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local',endpoint:'http://127.0.0.1'}})).statusCode,400);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Bad\u202ename'}})).statusCode,400);
     const created=await app.inject({method:'POST',url:'/api/admin/providers',headers:ah,payload:{type:'local-socket',name:'Local'}});assert.equal(created.statusCode,201);
     const id=created.json().provider.id;
     assert.equal((await app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers:uh})).statusCode,403);

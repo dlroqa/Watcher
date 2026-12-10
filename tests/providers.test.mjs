@@ -28,6 +28,7 @@ test('provider configuration requires an admin and never returns credentials',as
     const payload={name:'Provider',endpoint:'https://example.com/v1',credential:'private-api-key'};
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers:{cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'},payload})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{...payload,endpoint:'http://example.com'}})).statusCode,400);
+    assert.equal((await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{...payload,name:'Bad\u202ename'}})).statusCode,400);
     for(const credential of ['bad\u0000key','bad\u0001key','bad\u007fkey','bad🙂key','x'.repeat(4097)]){
       const rejected=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{...payload,credential}});assert.equal(rejected.statusCode,400);assert.doesNotMatch(rejected.body,/bad/);
     }

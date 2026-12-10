@@ -3,14 +3,17 @@ import {modelDiscoveryEndpoint} from './model-discovery.mjs';
 import {ProviderError,providerFailure} from './provider-errors.mjs';
 import {checkSyntheticStream} from './provider-check.mjs';
 
+// Names are displayed in administrative review and may be shared with users.
+function validName(name){return typeof name==='string'&&name.length<=100&&name.isWellFormed()&&!!name.trim()&&!/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/u.test(name);}
+
 export function validateProviderDetails(name,endpoint){
-  if(typeof name!=='string'||!name.trim()||name.length>100||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
+  if(!validName(name)||typeof endpoint!=='string'||endpoint.length>2048)throw new Error('Invalid provider');
   let url;try{url=new URL(endpoint);}catch{throw new Error('Invalid endpoint');}
   if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new Error('Endpoint must be an HTTPS hostname URL without credentials, query or fragment');
   return {name:name.trim(),endpoint:url.href};
 }
 export function validateLocalDetails(body){
-  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['type','name'].includes(k))||body.type!=='local-socket'||typeof body.name!=='string'||!body.name.trim()||body.name.length>100)throw new Error('Invalid local provider');
+  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['type','name'].includes(k))||body.type!=='local-socket'||!validName(body.name))throw new Error('Invalid local provider');
   return {name:body.name.trim()};
 }
 
