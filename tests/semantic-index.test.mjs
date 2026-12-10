@@ -127,5 +127,5 @@ test('reranking uses the last query vector and only selected indexed documents',
   const result=index.rerank(['b','c','missing']);assert.deepEqual(result.map(item=>item.id),['b','c']);assert.equal(queries,1);
   const direct=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'b',text:'garden'},{id:'c',text:'other'}]});
   assert.deepEqual(result,await direct.search('garden',{includeDetails:true}));
-  assert.deepEqual(index.rerank([]),[]);assert.throws(()=>index.rerank(['b','b']),/selection/);index.dispose();assert.throws(()=>index.rerank(['b']),/disposed/);direct.dispose();
+  assert.deepEqual(index.rerank([]),[]);assert.throws(()=>index.rerank(['b','b']),/selection/);index.clearSearch();assert.throws(()=>index.rerank(['b']),/No semantic search/);assert.equal(index.size,3);index.dispose();assert.throws(()=>index.rerank(['b']),/disposed/);direct.dispose();
 });
