@@ -82,3 +82,26 @@ test('malformed MCP descriptions cannot produce a review or reach a tool call',a
     assert.equal(response.statusCode,502);assert.doesNotMatch(response.body,/private fixture/);assert.equal(calls,0);
   }finally{await app.close();}
 });
+
+test('MCP output schemas are reviewed, bound and validated after successful calls',async()=>{
+  let calls=0,result={content:[{type:'text',text:'ok'}],structuredContent:{count:2}};
+  const tool={name:'fixture',description:'Synthetic',inputSchema:{type:'object'},outputSchema:{type:'object',properties:{count:{type:'integer'}},required:['count'],additionalProperties:false}};
+  const factory=()=>({request:async message=>{if(message.method==='tools/call')calls++;return {jsonrpc:'2.0',id:message.id,result:message.method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:message.method==='tools/list'?{tools:[tool]}:result};},notify:async()=>{}});
+  const db=openDatabase(':memory:'),app=buildApp(db,{mcpTransportFactory:factory});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    db.prepare('INSERT INTO mcp_connections(id,name,endpoint) VALUES(?,?,?)').run('fixture','Fixture','https://example.com/mcp');db.prepare('INSERT INTO mcp_grants VALUES(?,?,?,?)').run('fixture',user.id,admin.id,Date.now());
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    const discover=async()=>{const response=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/tools',headers,payload:{}});assert.equal(response.statusCode,200);return response.json().tools[0];};
+    const approve=async review=>{const details={name:'fixture',arguments:{},reviewHash:review.reviewHash};const response=await app.inject({method:'POST',url:'/api/mcp-connections/fixture/approvals',headers,payload:details});assert.equal(response.statusCode,201);return {...details,approval:response.json().approval};};
+    const invoke=payload=>app.inject({method:'POST',url:'/api/mcp-connections/fixture/call',headers,payload});
+    const original=await discover();assert.deepEqual(original.outputSchema,tool.outputSchema);const stale=await approve(original);
+    tool.outputSchema={...tool.outputSchema,description:'Changed declaration'};assert.equal((await invoke(stale)).statusCode,409);assert.equal(calls,0);
+    const review=await discover();let response=await invoke(await approve(review));assert.equal(response.statusCode,200);assert.deepEqual(response.json().result.structuredContent,{count:2});
+    result={content:[{type:'text',text:'private bad result'}],structuredContent:{count:'wrong'}};response=await invoke(await approve(review));assert.equal(response.statusCode,502);assert.match(response.json().error,/validated|changed data/);assert.doesNotMatch(response.body,/private bad result/);
+    result={content:[{type:'text',text:'missing'}]};response=await invoke(await approve(review));assert.equal(response.statusCode,502);assert.match(response.json().error,/no structured result/);
+    result={isError:true,content:[{type:'text',text:'tool-reported failure'}]};response=await invoke(await approve(review));assert.equal(response.statusCode,200);assert.equal(response.json().result.isError,true);
+    tool.outputSchema={type:'object',unknownConstraint:true};const unsupported=await discover();result={content:[],structuredContent:{}};response=await invoke(await approve(unsupported));assert.equal(response.statusCode,502);assert.match(response.json().error,/could not be validated/);
+    assert.equal(calls,5);
+  }finally{await app.close();}
+});

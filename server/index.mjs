@@ -35,8 +35,8 @@ function cookie(value,maxAge) {
 }
 function mcpReview(tool,token,connection){
   const description=typeof tool.description==='string'?tool.description:'';
-  if(description.length>2000||Buffer.byteLength(JSON.stringify(tool.inputSchema))>16384)throw new Error('MCP tool information exceeds review limits');
-  const review={name:tool.name,description,inputSchema:tool.inputSchema};
+  if(description.length>2000||Buffer.byteLength(JSON.stringify(tool.inputSchema))>16384||(tool.outputSchema!==undefined&&Buffer.byteLength(JSON.stringify(tool.outputSchema))>16384))throw new Error('MCP tool information exceeds review limits');
+  const review={name:tool.name,description,inputSchema:tool.inputSchema,...(tool.outputSchema!==undefined?{outputSchema:tool.outputSchema}:{})};
   return {...review,reviewHash:createHmac('sha256',token).update(JSON.stringify([connection.id,connection.epoch,connection.connection_epoch,review])).digest('hex')};
 }
 function validMcpCall(body,withApproval){
@@ -504,6 +504,13 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const result=await client.callTool(body.name,body.arguments,controller.signal);
       const after=getConnection();
       if(!sessionUser(db,token)||!after||after.endpoint!==connection.endpoint||after.credential_ciphertext!==connection.credential_ciphertext||after.epoch!==connection.epoch||after.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
+      if(tool.outputSchema!==undefined&&result.isError!==true){
+        if(!result.structuredContent)return reply.code(502).send({error:'Tool returned no structured result required by its output schema; the remote call may have changed data'});
+        const outputValidation=await validateMcpArguments(tool.outputSchema,result.structuredContent,controller.signal);
+        const final=getConnection();
+        if(!sessionUser(db,token)||!final||final.epoch!==connection.epoch||final.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(409).send({error:'Access or connection changed during the call; its remote outcome may be unknown'});
+        if(outputValidation!=='valid')return reply.code(502).send({error:'Tool structured result could not be validated against its output schema; the remote call may have changed data'});
+      }
       return {result};
     }catch{return reply.code(502).send({error:'MCP tool call failed; its remote outcome may be unknown'});}
     finally{clearTimeout(timer);detach();stopWatching();try{await client?.close();}catch{}try{releaseMcpLease(db,lease);}finally{activeMcpChecks--;}}

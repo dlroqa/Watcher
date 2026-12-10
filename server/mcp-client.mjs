@@ -48,7 +48,7 @@ export function createMcpClient(transport){
         const result=await request('tools/list',cursor===undefined?{}:{cursor},signal);
         if(!Array.isArray(result.tools))throw new Error('Invalid MCP tool list');
         for(const tool of result.tools){
-          if(!object(tool)||typeof tool.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(tool.name)||(tool.description!==undefined&&typeof tool.description!=='string')||!object(tool.inputSchema)||names.has(tool.name))throw new Error('Invalid MCP tool');
+          if(!object(tool)||typeof tool.name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(tool.name)||(tool.description!==undefined&&typeof tool.description!=='string')||!object(tool.inputSchema)||(tool.outputSchema!==undefined&&!object(tool.outputSchema))||names.has(tool.name))throw new Error('Invalid MCP tool');
           names.add(tool.name);tools.push(tool);if(tools.length>100)throw new Error('MCP tool limit exceeded');
         }
         if(result.nextCursor===undefined)return tools;
@@ -61,7 +61,7 @@ export function createMcpClient(transport){
       requireReady();
       if(typeof name!=='string'||!/^[A-Za-z0-9_.-]{1,128}$/.test(name)||!object(args))throw new Error('Invalid MCP tool call');
       const result=await request('tools/call',{name,arguments:args},signal);
-      if(!Array.isArray(result.content)||(result.isError!==undefined&&typeof result.isError!=='boolean'))throw new Error('Invalid MCP tool result');
+      if(!Array.isArray(result.content)||(result.isError!==undefined&&typeof result.isError!=='boolean')||(result.structuredContent!==undefined&&!object(result.structuredContent)))throw new Error('Invalid MCP tool result');
       return result;
     }
   };

@@ -581,6 +581,7 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
   await expect(page.getByText('fixture ⟦U+202E⟧description')).toBeVisible();
   await expect(page.locator('.mcp-result').first()).toContainText('schema ⟦U+2066⟧description');
+  await expect(page.getByRole('heading',{name:'Output schema'})).toBeVisible();await expect(page.locator('.mcp-result').nth(1)).toContainText('output ⟦U+202E⟧schema');
   let approvalCount=0,releaseApproval,approvalStarted;const approvalGate=new Promise(resolve=>{releaseApproval=resolve;}),approvalReady=new Promise(resolve=>{approvalStarted=resolve;});
   const delayedApproval=async route=>{approvalCount++;approvalStarted();await approvalGate;await route.continue();};await page.route('**/api/mcp-connections/*/approvals',delayedApproval);
   await page.evaluate(()=>{window.__originalMcpConfirm=window.confirm;window.__mcpConfirmCount=0;window.confirm=()=>{window.__mcpConfirmCount++;return true;};const form=document.querySelector('[aria-label="Tool arguments"]').form;form.requestSubmit();form.requestSubmit();});

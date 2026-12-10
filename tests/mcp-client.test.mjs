@@ -105,3 +105,12 @@ test('failed MCP initialization closes once and cannot reuse a possibly created 
     assert.equal(notifications,phase==='notification'?1:0);await assert.rejects(client.close(),/cleanup failed/);assert.equal(closes,1);
   }
 });
+
+test('MCP tool output declarations and structured results must be objects',async()=>{
+  for(const outputSchema of [null,[],42,'invalid']){
+    const {client}=fixture(message=>message.method==='initialize'?initialization:{tools:[{name:'fixture',inputSchema:{type:'object'},outputSchema}]});await client.initialize();await assert.rejects(client.listTools(),/Invalid MCP tool/);await client.close();
+  }
+  for(const structuredContent of [null,[],42,'invalid']){
+    const {client}=fixture(message=>message.method==='initialize'?initialization:{content:[],structuredContent});await client.initialize();await assert.rejects(client.callTool('fixture',{}),/Invalid MCP tool result/);await client.close();
+  }
+});
