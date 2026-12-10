@@ -16,3 +16,18 @@ test('conversation snapshots reject stale writes and deletes transactionally',as
   });
   expect(result.fulfilled).toBe(1);expect(result.conflicts).toBe(1);expect(result.staleDelete).toBe(true);expect(['Left','Right']).toContain(result.kept);expect(result.removed).toBe(true);
 });
+
+test('blocked conversation database opens fail and can be retried',async({page})=>{
+  const source=await readFile(new URL('../web/storage.js',import.meta.url),'utf8');
+  await page.route('**/conversation-blocked-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    let closed=false,finish;const late=new Promise(resolve=>{finish=resolve;});
+    Object.defineProperty(indexedDB,'open',{configurable:true,value:()=>{const request={};setTimeout(()=>{request.onblocked();request.result={close(){closed=true;}};request.onsuccess();finish();},0);return request;}});
+    try{
+      const {listChats}=await import('/conversation-blocked-test.js');
+      const rejected=await listChats('fixture-user').then(()=>false,error=>/blocked/.test(error.message));await late;delete indexedDB.open;
+      const retried=await listChats('fixture-user');return {rejected,closed,retried:Array.isArray(retried)};
+    }finally{delete indexedDB.open;}
+  });
+  expect(result).toEqual({rejected:true,closed:true,retried:true});
+});
