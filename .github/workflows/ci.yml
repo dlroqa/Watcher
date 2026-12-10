@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      external_mcp:
+        description: Run the read-only Cloudflare documentation MCP smoke test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -39,7 +44,7 @@ jobs:
       - run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.32.2 zod@3.25.76
       - run: node integration/mcp-sdk.mjs
   external-mcp-smoke:
-    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[external-mcp-check]')
+    if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[external-mcp-check]')) || (github.event_name == 'workflow_dispatch' && inputs.external_mcp)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
