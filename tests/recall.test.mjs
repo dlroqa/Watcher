@@ -23,3 +23,10 @@ test('recall excerpt boundaries do not split supplementary characters',()=>{
   assert.equal(end.text,'aaaaa');assert.equal(end.before,false);assert.equal(end.after,true);assert.equal(end.text.isWellFormed(),true);
   const full=recallExcerpt('hello😀',['hello']);assert.equal(full.text,'hello😀');assert.equal(full.after,false);
 });
+
+
+test('recall excerpts map expanded lowercase text back to the original match',()=>{
+  const content='İ'.repeat(700)+'needle'+'x'.repeat(900);
+  const excerpt=recallExcerpt(content,['needle']);
+  assert.ok(excerpt.text.includes('needle'));assert.equal(excerpt.before,true);assert.equal(excerpt.after,true);
+});
