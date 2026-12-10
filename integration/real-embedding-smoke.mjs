@@ -12,6 +12,7 @@ import {hybridRetrieve} from '../packages/core/hybrid-retrieval.mjs';
 import {documents,queries,noAnswerQueries,scoreRanks,thresholdTradeoff} from './fixtures/retrieval-evaluation.mjs';
 import {heldoutDocuments,heldoutQueries,heldoutNoAnswerQueries} from './fixtures/retrieval-heldout.mjs';
 import {conflictingDocuments,conflictingQueries,conflictingNoAnswerQueries} from './fixtures/retrieval-conflicting.mjs';
+import {multilingualDocuments,multilingualQueries,multilingualNoAnswerQueries} from './fixtures/retrieval-multilingual.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'watcher-real-embedding-')),socketPath=join(directory,'engine.sock');
 const proxy=createLocalEngineProxy({socketPath,port:Number(process.env.ENGINE_PORT),enableEmbeddings:true});let app;
@@ -19,6 +20,7 @@ try{
   await proxy.listen();const db=openDatabase(':memory:');app=buildApp(db,{localInferenceSocket:socketPath,enableLocalEmbeddings:true});
   const admin=await createUser(db,'fixture-admin','synthetic-password-long','admin');
   const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+  assert.equal((await app.inject({method:'PUT',url:`/api/admin/users/${admin.id}/quota`,headers,payload:{dailyRequestLimit:200}})).statusCode,200);
   const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{type:'local-socket',name:'Fixture'}});assert.equal(created.statusCode,201);
   const id=created.json().provider.id;
   assert.equal((await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}})).statusCode,200);
@@ -97,7 +99,17 @@ try{
     }
   }finally{conflictIndex.dispose();}
   console.log('Conflicting synthetic retrieval metrics:',JSON.stringify({hybrid:scoreRanks(conflictHybrid),keyword:scoreRanks(conflictKeyword),noAnswer:{cases:conflictingNoAnswerQueries.length,hybridWithResults:conflictHybridNoAnswer,keywordWithResults:conflictKeywordNoAnswer}}));
-  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length+heldoutDocuments.length+heldoutQueries.length+heldoutNoAnswerQueries.length+conflictingDocuments.length+conflictingQueries.length+conflictingNoAnswerQueries.length);
+  const multilingualIndex=await buildSemanticIndex({scope:admin.id,adapter,documents:multilingualDocuments});
+  try{for(const query of multilingualQueries)await multilingualIndex.search(query.text);for(const query of multilingualNoAnswerQueries)await multilingualIndex.search(query);}finally{multilingualIndex.dispose();}
+  const multilingualPlain=multilingualDocuments.map(doc=>({...doc,scope:admin.id})),multilingualVectors=multilingualPlain.map(doc=>({...doc,embeddingModel:adapter.model,embedding:vectors.get(`document:${doc.text}`)}));
+  const multilingualMetrics=['words','phrase'].map(keywordMode=>{
+    const keyword=text=>hybridRetrieve({scope:admin.id,documents:multilingualPlain,query:text,keywordMode});
+    const hybrid=text=>hybridRetrieve({scope:admin.id,documents:multilingualVectors,query:text,embedding:vectors.get(`query:${text}`),embeddingModel:adapter.model,keywordMode});
+    const ranks=rank=>multilingualQueries.map(query=>rank(query.text).findIndex(item=>item.id===query.relevant)+1);
+    return {keywordMode,keyword:scoreRanks(ranks(keyword)),hybrid:scoreRanks(ranks(hybrid)),noAnswer:{cases:multilingualNoAnswerQueries.length,keywordWithResults:multilingualNoAnswerQueries.filter(query=>keyword(query).length>0).length,hybridWithResults:multilingualNoAnswerQueries.filter(query=>hybrid(query).length>0).length}};
+  });
+  console.log('Multilingual synthetic retrieval metrics:',JSON.stringify(multilingualMetrics));
+  assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,7+documents.length+queries.length+noAnswerQueries.length+heldoutDocuments.length+heldoutQueries.length+heldoutNoAnswerQueries.length+conflictingDocuments.length+conflictingQueries.length+conflictingNoAnswerQueries.length+multilingualDocuments.length+multilingualQueries.length+multilingualNoAnswerQueries.length);
   assert.equal(db.prepare('SELECT count(*) AS n FROM local_inference_leases').get().n,0);
   console.log('Real local embedding transport and synthetic hybrid retrieval smoke checks passed.');
 }finally{if(app)await app.close();proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));rmSync(directory,{recursive:true,force:true});}
