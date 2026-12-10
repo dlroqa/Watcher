@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {validateMcpArguments} from '../server/mcp-schema.mjs';
+import {validateMcpArguments,preflightMcpSchema} from '../server/mcp-schema.mjs';
 
 test('MCP schemas validate 2020-12 and draft-07 without changing arguments',async()=>{
   const schema={type:'object',properties:{name:{type:'string',minLength:2}},required:['name'],additionalProperties:false};
@@ -50,4 +50,11 @@ test('a worker termination failure cannot authorize a tool call',async()=>{
   const worker=new EventEmitter();worker.terminate=async()=>{throw new Error('termination failed');};
   const pending=validateMcpArguments({type:'object'},{},undefined,{workerFactory:()=>worker});worker.emit('message',{status:'valid'});
   assert.equal(await pending,'unsupported');
+});
+
+test('MCP schema preflight compiles without validating a fabricated result',async()=>{
+  assert.equal(await preflightMcpSchema({type:'object',required:['value'],properties:{value:{type:'string'}}}),'valid');
+  assert.equal(await preflightMcpSchema({type:'object',unknownConstraint:true}),'unsupported');
+  assert.equal(await preflightMcpSchema({$async:true,type:'object'}),'unsupported');
+  const controller=new AbortController();controller.abort();assert.equal(await preflightMcpSchema({type:'object'},controller.signal),'cancelled');
 });

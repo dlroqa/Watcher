@@ -13,7 +13,7 @@ import {consumeAuthAttempt} from './rate-limit.mjs';
 import {createConnectorCatalog,revokeConnectorGrant,revokeAllConnectorGrants,connectorOperationFingerprint} from './connectors.mjs';
 import {createMcpClient} from './mcp-client.mjs';
 import {createMcpTransport} from './mcp-transport.mjs';
-import {validateMcpArguments} from './mcp-schema.mjs';
+import {validateMcpArguments,preflightMcpSchema} from './mcp-schema.mjs';
 import {validHeaderCredential} from './header-credential.mjs';
 import {acquireMcpLease,acquireMcpLeaseInTransaction,releaseMcpLease} from './mcp-leases.mjs';
 import {Transform} from 'node:stream';
@@ -499,6 +499,10 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const validation=await validateMcpArguments(tool.inputSchema,body.arguments,controller.signal);
       if(validation==='invalid')return reply.code(422).send({error:'Arguments do not match the tool input schema'});
       if(validation!=='valid')return reply.code(422).send({error:'Tool input schema cannot be safely validated'});
+      if(tool.outputSchema!==undefined){
+        const outputSchemaStatus=await preflightMcpSchema(tool.outputSchema,controller.signal);
+        if(outputSchemaStatus!=='valid')return reply.code(422).send({error:'Tool output schema cannot be safely validated; the tool was not called. This attempt counted against the MCP quota.',code:'mcp_output_schema_unsupported'});
+      }
       const current=getConnection();
       if(!sessionUser(db,token)||!current||current.endpoint!==connection.endpoint||current.credential_ciphertext!==connection.credential_ciphertext||current.epoch!==connection.epoch||current.connection_epoch!==connection.connection_epoch||controller.signal.aborted)return reply.code(404).send({error:'Connection unavailable'});
       const result=await client.callTool(body.name,body.arguments,controller.signal);

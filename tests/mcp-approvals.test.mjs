@@ -101,7 +101,7 @@ test('MCP output schemas are reviewed, bound and validated after successful call
     result={content:[{type:'text',text:'private bad result'}],structuredContent:{count:'wrong'}};response=await invoke(await approve(review));assert.equal(response.statusCode,502);assert.match(response.json().error,/validated|changed data/);assert.doesNotMatch(response.body,/private bad result/);
     result={content:[{type:'text',text:'missing'}]};response=await invoke(await approve(review));assert.equal(response.statusCode,502);assert.match(response.json().error,/no structured result/);
     result={isError:true,content:[{type:'text',text:'tool-reported failure'}]};response=await invoke(await approve(review));assert.equal(response.statusCode,200);assert.equal(response.json().result.isError,true);
-    tool.outputSchema={type:'object',unknownConstraint:true};const unsupported=await discover();result={content:[],structuredContent:{}};response=await invoke(await approve(unsupported));assert.equal(response.statusCode,502);assert.match(response.json().error,/could not be validated/);
-    assert.equal(calls,5);
+    tool.outputSchema={type:'object',unknownConstraint:true};const unsupported=await discover();result={content:[],structuredContent:{}};response=await invoke(await approve(unsupported));assert.equal(response.statusCode,422);assert.equal(response.json().code,'mcp_output_schema_unsupported');assert.match(response.json().error,/tool was not called.*counted/);
+    assert.equal(calls,4);
   }finally{await app.close();}
 });
