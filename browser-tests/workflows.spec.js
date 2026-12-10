@@ -879,3 +879,13 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await page.getByLabel('Ignore accents and marks').check();await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect.poll(()=>embeddingCalls).toBe(5);await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();expect(embeddingInputs.at(-1)).toBe('Exísting');
 });
+
+test('legacy MCP connection names show directional controls in administration',async({page})=>{
+  await login(page,'browseradmin');
+  await page.route('**/api/admin/mcp-connections',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({connections:[{id:'legacy',name:'Legacy\u202eMCP',endpoint:'https://example.com/mcp',has_credential:0}]})}));
+  await page.getByRole('button',{name:'Administration'}).click();
+  const card=page.locator('.mcp-connection').filter({hasText:'Legacy⟦U+202E⟧MCP'});await expect(card).toBeVisible();
+  await expect(card.getByRole('button',{name:'Check MCP connection Legacy⟦U+202E⟧MCP'})).toBeVisible();
+  const confirmation=page.waitForEvent('dialog'),click=card.getByRole('button',{name:'Delete MCP connection Legacy⟦U+202E⟧MCP'}).click();
+  const dialog=await confirmation;expect(dialog.message()).toContain('Legacy⟦U+202E⟧MCP');await dialog.dismiss();await click;await expect(card).toBeVisible();
+});
