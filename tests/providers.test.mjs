@@ -152,3 +152,22 @@ test('HTTPS providers can be configured without a credential and later add or re
     assert.equal((await app.inject({method:'PUT',url:`/api/admin/providers/${id}/credential`,headers,payload:{credential:'bad\nkey'}})).statusCode,400);
   }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
+
+test('legacy review names remain usable and a provider can be renamed',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>Readable.from(['data: [DONE]\n\n'])});
+  try{
+    const admin=await createUser(db,'legacy-admin','legacy-password-long','admin'),name='Legacy\u202eprovider';
+    const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('legacy-provider',name,'https://example.com/v1/chat/completions','');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('legacy-model','legacy-provider','fixture');
+    db.prepare('INSERT INTO mcp_connections VALUES(?,?,?,NULL)').run('legacy-mcp',name,'https://example.com/mcp');
+    const providers=await app.inject({method:'GET',url:'/api/admin/providers',headers});assert.equal(providers.json().providers[0].name,name);
+    const connections=await app.inject({method:'GET',url:'/api/admin/mcp-connections',headers});assert.equal(connections.json().connections[0].name,name);
+    const payload={model:'legacy-model',messages:[{role:'user',content:'hello'}]};
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,200);
+    const url='/api/admin/providers/legacy-provider/details',endpoint='https://example.com/v1/chat/completions';
+    assert.equal((await app.inject({method:'PUT',url,headers,payload:{name,endpoint}})).statusCode,400);
+    const renamed=await app.inject({method:'PUT',url,headers,payload:{name:'Renamed provider',endpoint}});assert.equal(renamed.statusCode,200);assert.equal(renamed.json().provider.enabled,1);
+    assert.equal((await app.inject({method:'POST',url:'/api/chat/completions',headers,payload})).statusCode,200);
+  }finally{await app.close();}
+});
