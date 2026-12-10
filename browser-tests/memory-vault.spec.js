@@ -349,3 +349,17 @@ test('an in-flight memory read rejects a same-instance passphrase change',async(
   });
   expect(result).toEqual({rejected:true,current:{text:'preserved'},saved:{text:'preserved'}});
 });
+
+test('unlock rejects a vault rotated while its passphrase is being checked',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='original vault passphrase';
+    const vault=await createMemoryVault('unlock-race',password);await vault.put('note',{text:'preserved'});
+    const subtle=crypto.subtle,original=subtle.decrypt;let started,release;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+    Object.defineProperty(subtle,'decrypt',{configurable:true,value:function(...args){delete subtle.decrypt;started();return gate.then(()=>original.apply(this,args));}});
+    let rejected;try{const pending=unlockMemoryVault('unlock-race',password).then(v=>{v.lock();return false;},error=>/key changed/.test(error.message));await ready;await vault.changePassphrase('replacement vault passphrase');release();rejected=await pending;}finally{release();delete subtle.decrypt;vault.lock();}
+    const reopened=await unlockMemoryVault('unlock-race','replacement vault passphrase'),value=await reopened.get('note');reopened.lock();return {rejected,value};
+  });
+  expect(result).toEqual({rejected:true,value:{text:'preserved'}});
+});

@@ -102,6 +102,8 @@ export async function unlockMemoryVault(account,password){
     const key=await keyFor(password,record.salt);
     let value;try{value=decoder.decode(await decrypt(key,account,'$verifier',record));}catch{throw new Error('Unable to unlock vault');}
     if(value!=='watcher-memory-vault-v1')throw new Error('Unable to unlock vault');
+    // Key derivation can overlap a rotation or reset in another instance.
+    if(safeStamp(await get(db,'vaults',account))!==safeStamp(record))throw new Error('Vault key changed; unlock again.');
     return new MemoryVault(db,account,key,record);
   }catch(error){db.close();throw error;}
 }
