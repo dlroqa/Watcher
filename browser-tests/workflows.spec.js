@@ -838,8 +838,9 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await documentInput.setInputFiles({name:'memories.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
   await expect(page.getByRole('heading',{name:'Review 2 documents'})).toBeVisible();await expect(page.getByText('Imported ⟦U+202E⟧first')).toBeVisible();
   await expect(page.locator('.recall-item')).toHaveCount(1);
-  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Import reviewed documents'}).click();await expect(page.locator('.recall-item')).toHaveCount(1);
-  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Import reviewed documents'}).click();
+  const importButton=page.getByRole('button',{name:'Import reviewed documents'}),declined=page.waitForEvent('dialog'),declineClick=importButton.click();
+  await (await declined).dismiss();await declineClick;await expect(importButton).toBeEnabled();await expect(page.locator('.recall-item')).toHaveCount(1);
+  const accepted=page.waitForEvent('dialog'),acceptClick=importButton.click();await (await accepted).accept();await acceptClick;
   await expect(page.getByRole('status')).toContainText('Imported 2 new encrypted memories on this device.');await expect(page.locator('.recall-item')).toHaveCount(3);
   await page.getByRole('button',{name:'Lock vault'}).click();await page.getByLabel('Vault passphrase',{exact:true}).fill('import test passphrase');await page.getByRole('button',{name:'Unlock vault'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(3);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
