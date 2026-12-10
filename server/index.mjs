@@ -972,9 +972,15 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     let bytes=0;
     bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>2*1024*1024){controller.abort();done(new Error('Response limit exceeded'));}else done(null,chunk);}});
     upstream.on('error',error=>bounded.destroy(error));
-    bounded.on('close',()=>{cleanup();controller.abort();upstream.destroy();});
+    // A transport can close without an end or error; piping alone would leave
+    // the response and any local-inference lease open indefinitely.
+    const prematureClose=()=>{if(!upstream.readableEnded)bounded.destroy(new Error('Provider stream closed unexpectedly'));};
+    upstream.once('close',prematureClose);
+    bounded.on('close',()=>{upstream.removeListener('close',prematureClose);cleanup();controller.abort();upstream.destroy();});
     reply.header('content-type','text/event-stream; charset=utf-8').header('cache-control','no-store');
-    return reply.send(upstream.pipe(bounded));
+    const response=reply.send(upstream.pipe(bounded));
+    if(upstream.destroyed&&!upstream.readableEnded)queueMicrotask(prematureClose);
+    return response;
   });
   app.post('/api/admin/providers',{preHandler:admin},async(request,reply)=>{
     if(request.body?.type==='local-socket'){

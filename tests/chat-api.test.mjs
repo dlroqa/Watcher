@@ -74,3 +74,18 @@ test('authenticated chat streams only configured models and enforces quotas',asy
     assert.equal(Object.hasOwn(sent.body,'max_tokens'),false);assert.equal(Object.hasOwn(sent.body,'max_completion_tokens'),false);
   } finally {delete process.env.WATCHER_SECRET_KEY;await app.close();}
 });
+
+
+test('a silently closed provider stream terminates the response',async()=>{
+  const db=openDatabase(':memory:');let upstream;
+  const app=buildApp(db,{providerStream:async()=>{upstream=new Readable({read(){}});setImmediate(()=>{upstream.push('data: partial\n\n');setImmediate(()=>upstream.destroy());});return upstream;}});
+  try{
+    const user=await createUser(db,'stream-user','stream-password-long');
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Fixture','https://example.com/v1/chat/completions','');
+    db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    const headers={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
+    let timeout;const finished=app.inject({method:'POST',url:'/api/chat/completions',headers,payload:{model:'model',messages:[{role:'user',content:'hello'}]}}).then(()=>true,()=>true);
+    try{assert.equal(await Promise.race([finished,new Promise(resolve=>{timeout=setTimeout(()=>resolve(false),2000);})]),true);}finally{clearTimeout(timeout);upstream?.destroy();}
+    assert.equal(upstream.destroyed,true);
+  }finally{upstream?.destroy();await app.close();}
+});
