@@ -863,9 +863,9 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await filter.selectOption('unmarked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
   await page.getByLabel('Search saved memories').fill('Imported');await expect(page.getByText('No matching memories.')).toBeVisible();
   await filter.selectOption('marked');await expect(incompleteImport).toBeVisible();await filter.selectOption('all');
-  let embeddingCalls=0;
+  let embeddingCalls=0;const embeddingInputs=[];
   await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture\u202e',model_id:'test\u202e',epoch:1}]})}));
-  await page.route('**/api/memory/embeddings',route=>{embeddingCalls++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({epoch:1,embedding:[1,0]})});});
+  await page.route('**/api/memory/embeddings',route=>{embeddingCalls++;embeddingInputs.push(route.request().postDataJSON().text);return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({epoch:1,embedding:[1,0]})});});
   await page.route('**/api/usage',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:0,limit:100})}));
   await page.getByRole('button',{name:'Select all for indexing'}).click();await page.getByRole('button',{name:'Load local embedding models'}).click();
   await expect(page.getByRole('option',{name:'Fixture⟦U+202E⟧ / test⟦U+202E⟧'})).toHaveCount(1);
@@ -874,4 +874,8 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await expect(page.locator('.recall-item')).toHaveCount(2);expect(embeddingCalls).toBe(3);
   await filter.selectOption('marked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();
   await filter.selectOption('unmarked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();expect(embeddingCalls).toBe(3);
+  await filter.selectOption('all');await page.getByLabel('Search saved memories').fill('Exísting');await page.getByLabel('Matching signals').selectOption('both');
+  await page.getByRole('button',{name:'Search with semantic index'}).click();await expect.poll(()=>embeddingCalls).toBe(4);await expect(page.getByText('No matching memories.')).toBeVisible();
+  await page.getByLabel('Ignore accents and marks').check();await page.getByRole('button',{name:'Search with semantic index'}).click();
+  await expect.poll(()=>embeddingCalls).toBe(5);await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();expect(embeddingInputs.at(-1)).toBe('Exísting');
 });
