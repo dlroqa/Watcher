@@ -18,10 +18,18 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
   for(const doc of documents){if(!doc||typeof doc.id!=='string'||!doc.id||doc.id.length>256||ids.has(doc.id)||typeof doc.text!=='string'||!doc.text||doc.text.length>MAX_TEXT)throw new Error('Invalid semantic document');ids.add(doc.id);snapshot.push({id:doc.id,text:doc.text});}
   checkSignal(signal);const indexed=[];
   for(const doc of snapshot){checkSignal(signal);const result=await embed(doc.text,{purpose:'document',signal});checkSignal(signal);const embedding=checkVector(result,dimensions);checkSignal(signal);indexed.push({...doc,scope,embeddingModel:model,embedding});}
-  let disposed=false,busy=false,activeSearch=null;
+  let disposed=false,busy=false,activeSearch=null,lastSearch=null;
   return {
     get size(){return indexed.length;},
-    dispose(){disposed=true;activeSearch?.abort();indexed.length=0;},
+    dispose(){disposed=true;activeSearch?.abort();indexed.length=0;lastSearch=null;},
+    // Reuse the last validated query vector without sending another request.
+    rerank(ids){
+      if(disposed)throw new Error('Semantic index disposed');
+      if(!lastSearch)throw new Error('No semantic search available');
+      if(!Array.isArray(ids)||ids.length>MAX_DOCUMENTS||ids.some(id=>typeof id!=='string'||!id||id.length>256)||new Set(ids).size!==ids.length)throw new Error('Invalid retrieval selection');
+      const allowed=new Set(ids),documents=indexed.filter(item=>allowed.has(item.id));
+      return hybridRetrieve({...lastSearch,documents});
+    },
     async search(query,{limit=10,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',matchMode='either',includeDetails=false,signal:searchSignal}={}){
       checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
       if(typeof query!=='string'||!query.trim()||query.length>MAX_QUERY)throw new Error('Invalid semantic query');
@@ -41,7 +49,7 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
         const embedding=checkVector(result,dimensions);
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
-        return hybridRetrieve({documents:indexed,scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,keywordMode,matchMode,includeDetails,signal:controller.signal});
+        const options={scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,keywordMode,matchMode,includeDetails};const ranked=hybridRetrieve({...options,documents:indexed,signal:controller.signal});lastSearch=options;return ranked;
       }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}
     }
   };

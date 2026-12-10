@@ -118,3 +118,14 @@ test('hybrid phrase mode matches text without additional embeddings',async()=>{
   const results=await index.search('東京',{keywordMode:'phrase',matchMode:'both',includeDetails:true});
   assert.deepEqual(results.map(item=>item.id),['tokyo']);assert.equal(results[0].keywordCoverage,1);assert.equal(queries,1);index.dispose();
 });
+
+test('reranking uses the last query vector and only selected indexed documents',async()=>{
+  let queries=0;const local={model:'fixture',dimensions:2,embed:async(_text,{purpose})=>{if(purpose==='query')queries++;return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'a',text:'garden'},{id:'b',text:'garden'},{id:'c',text:'other'}]});
+  assert.throws(()=>index.rerank(['a']),/No semantic search/);
+  await index.search('garden',{includeDetails:true});assert.equal(queries,1);
+  const result=index.rerank(['b','c','missing']);assert.deepEqual(result.map(item=>item.id),['b','c']);assert.equal(queries,1);
+  const direct=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'b',text:'garden'},{id:'c',text:'other'}]});
+  assert.deepEqual(result,await direct.search('garden',{includeDetails:true}));
+  assert.deepEqual(index.rerank([]),[]);assert.throws(()=>index.rerank(['b','b']),/selection/);index.dispose();assert.throws(()=>index.rerank(['b']),/disposed/);direct.dispose();
+});
