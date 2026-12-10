@@ -862,10 +862,11 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await page.getByLabel('Search saved memories').fill('Imported');await expect(page.getByText('No matching memories.')).toBeVisible();
   await filter.selectOption('marked');await expect(incompleteImport).toBeVisible();await filter.selectOption('all');
   let embeddingCalls=0;
-  await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture',model_id:'test',epoch:1}]})}));
+  await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture\u202e',model_id:'test\u202e',epoch:1}]})}));
   await page.route('**/api/memory/embeddings',route=>{embeddingCalls++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({epoch:1,embedding:[1,0]})});});
   await page.route('**/api/usage',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:0,limit:100})}));
   await page.getByRole('button',{name:'Select all for indexing'}).click();await page.getByRole('button',{name:'Load local embedding models'}).click();
+  await expect(page.getByRole('option',{name:'Fixture⟦U+202E⟧ / test⟦U+202E⟧'})).toHaveCount(1);
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await expect(page.getByText('Temporary semantic index ready.')).toBeVisible();expect(embeddingCalls).toBe(2);
   await page.getByLabel('Search saved memories').fill('semantic query');await page.getByRole('button',{name:'Search with semantic index'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(2);expect(embeddingCalls).toBe(3);

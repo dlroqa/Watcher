@@ -61,3 +61,5 @@ Administrators can stop an in-progress synthetic model check. Watcher signals ca
 Chat users can locally filter their authorized model list by provider, model ID or declared revision. The selected model remains listed if it does not match, and filtering never changes the selection or authorization. Refreshing the list still clears a model that is no longer available; users choose a replacement explicitly. The filter is cleared when the account session ends.
 
 Returning from administration refreshes the authorized model list using the same rules as the chat refresh button. If the selected model is no longer available, Watcher clears the selection and asks the user to choose another; it does not silently route the existing draft to a different model.
+
+Administration and local embedding model selection display directional formatting controls in provider names and existing model IDs as visible code-point markers. This changes display and confirmation text only; saved names, model IDs and requests retain the original values. Visible markers do not prevent all misleading or confusable names.
