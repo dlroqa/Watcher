@@ -1,0 +1,344 @@
+name: Watcher CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      external_mcp:
+        description: Run the read-only Cloudflare documentation MCP smoke test
+        type: boolean
+        default: false
+      local_engine:
+        description: Run pinned Ollama and llama.cpp chat smoke tests
+        type: boolean
+        default: false
+      local_embedding:
+        description: Run the pinned local embedding smoke test
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev --audit-level=high
+  mcp-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund @modelcontextprotocol/sdk@1.32.2 zod@3.25.76
+      - run: node integration/mcp-sdk.mjs
+  external-mcp-smoke:
+    if: (github.event_name == 'push' && contains(github.event.head_commit.message, '[external-mcp-check]')) || (github.event_name == 'workflow_dispatch' && inputs.external_mcp)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node integration/external-mcp-smoke.mjs
+  live-provider-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[live-provider-check]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Send a synthetic prompt through Watcher
+        env:
+          WATCHER_LIVE_ENDPOINT: ${{ vars.WATCHER_LIVE_ENDPOINT }}
+          WATCHER_LIVE_MODEL: ${{ vars.WATCHER_LIVE_MODEL }}
+          WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER: ${{ vars.WATCHER_LIVE_OUTPUT_LIMIT_PARAMETER }}
+          WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
+        run: node scripts/live-provider-smoke.mjs
+  local-engine-smoke:
+    if: github.ref == 'refs/heads/alpha/ci-foundation' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[local-engine-check]')) || (github.event_name == 'workflow_dispatch' && inputs.local_engine))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [llama, ollama]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Download and verify small synthetic test model
+        run: |
+          mkdir -p "$RUNNER_TEMP/watcher-model"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/watcher-model/model.gguf" 'https://huggingface.co/backpack-run/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf'
+          echo 'dd18a11b8634d1684448986b8c166f75319f52082d759654aaa8fe5bd2f057e3  '"$RUNNER_TEMP/watcher-model/model.gguf" | sha256sum --check
+          printf 'FROM /models/model.gguf\nPARAMETER num_ctx 512\nPARAMETER temperature 0\n' > "$RUNNER_TEMP/watcher-model/Modelfile"
+      - name: Start pinned engine on loopback
+        env:
+          ENGINE_KIND: ${{ matrix.engine }}
+        run: |
+          if [ "$ENGINE_KIND" = llama ]; then
+            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:8080 -v "$RUNNER_TEMP/watcher-model:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-fixture -c 512 -t 2 --temp 0 --seed 42
+            echo 'ENGINE_MODEL=watcher-fixture' >> "$GITHUB_ENV"
+          else
+            docker run -d --name watcher-real-engine -p 127.0.0.1:17651:11434 -v "$RUNNER_TEMP/watcher-model:/models:ro" ollama/ollama:0.40.21
+            for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17651/api/version >/dev/null; then break; fi; sleep 1; done
+            docker exec watcher-real-engine ollama create watcher-fixture -f /models/Modelfile
+            echo 'ENGINE_MODEL=watcher-fixture:latest' >> "$GITHUB_ENV"
+          fi
+          for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17651/v1/models >/dev/null; then exit 0; fi; sleep 1; done
+          docker logs watcher-real-engine
+          exit 1
+      - name: Exercise Watcher through the protected socket
+        env:
+          ENGINE_PORT: '17651'
+        run: node integration/real-engine-smoke.mjs
+      - name: Stop engine
+        if: always()
+        run: docker rm -f watcher-real-engine || true
+  local-embedding-smoke:
+    if: github.ref == 'refs/heads/alpha/ci-foundation' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[local-embedding-check]')) || (github.event_name == 'workflow_dispatch' && inputs.local_embedding))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Download and verify embedding fixture model
+        run: |
+          mkdir -p "$RUNNER_TEMP/watcher-embedding"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/watcher-embedding/model.gguf" 'https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf'
+          echo 'd4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac  '"$RUNNER_TEMP/watcher-embedding/model.gguf" | sha256sum --check
+      - name: Start pinned embedding engine on loopback
+        run: |
+          docker run -d --name watcher-embedding-engine -p 127.0.0.1:17652:8080 -v "$RUNNER_TEMP/watcher-embedding:/models:ro" ghcr.io/ggml-org/llama.cpp:server-b13004@sha256:6b0fd6310fcc703a1a28159848a4c34f4342b739c0bbe3d6ad681ed9b561faca --host 0.0.0.0 --port 8080 -m /models/model.gguf --alias watcher-embedding-fixture --embeddings --pooling mean -c 512 -t 2
+          for i in $(seq 1 120); do if curl --fail --silent http://127.0.0.1:17652/v1/models >/dev/null; then exit 0; fi; sleep 1; done
+          docker logs watcher-embedding-engine
+          exit 1
+      - name: Exercise embedding through Watcher
+        env:
+          ENGINE_PORT: '17652'
+        run: node integration/real-embedding-smoke.mjs
+      - name: Stop embedding engine
+        if: always()
+        run: docker rm -f watcher-embedding-engine || true
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t watcher:ci .
+      - run: |
+          docker run -d --name watcher-ci -p 127.0.0.1:3000:3000 watcher:ci
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health; then
+              curl --fail --silent http://127.0.0.1:3000/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker logs watcher-ci
+          exit 1
+      - name: Verify production runtime and recovery
+        run: |
+          docker cp integration/container-smoke.mjs watcher-ci:/tmp/watcher-container-smoke.mjs
+          docker exec --user node watcher-ci node /tmp/watcher-container-smoke.mjs
+      - name: Verify loopback HTTPS proxy
+        env:
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        run: |
+          docker rm -f watcher-ci
+          docker compose -f compose.yaml -f compose.https.yaml up -d --build --wait
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent https://localhost:8443/api/health; then
+              curl --insecure --fail --silent https://localhost:8443/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker compose -f compose.yaml -f compose.https.yaml logs
+          exit 1
+      - name: Verify single-host deployment wiring
+        env:
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          WATCHER_DOMAIN: localhost
+        run: |
+          docker compose -f compose.yaml -f compose.https.yaml down -v
+          cookie_file=$(mktemp)
+          header_file=$(mktemp)
+          export WATCHER_LOCAL_SOCKET_DIR="$RUNNER_TEMP/watcher-local-socket"
+          trap 'docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml -f compose.local-inference.yaml down -v; docker rm -f watcher-local-fixture >/dev/null 2>&1 || true; sudo rm -rf "$WATCHER_LOCAL_SOCKET_DIR"; rm -f "$cookie_file" "$header_file"' EXIT
+          # Verify the shipped template before the CI-only loopback port override.
+          docker compose -f compose.single-host.yaml config --format json | python3 -c 'import json,sys; p=json.load(sys.stdin)["services"]["caddy"]["ports"]; assert {(int(x["published"]),x["target"]) for x in p} == {(80,80),(443,443)}'
+          python3 integration/bootstrap-pty.py
+          docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml up -d --build --wait
+          watcher_id=$(docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml ps -q watcher)
+          caddy_address=$(docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml port caddy 443)
+          test "${caddy_address%:*}" = 127.0.0.1
+          base_url="https://localhost:${caddy_address##*:}"
+          docker inspect "$watcher_id" --format '{{json .HostConfig.PortBindings}}' | python3 -c 'import json,sys; assert not json.load(sys.stdin), "Watcher must not publish ports"'
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent ${base_url}/api/health; then
+              curl --insecure --fail --silent ${base_url}/ | grep -q '<div id="root">'
+              curl --insecure --fail --silent -c "$cookie_file" -D "$header_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' -H "origin: $base_url" --data '{"username":"ciadmin","password":"synthetic-ci-password"}' ${base_url}/api/auth/login | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["role"] == "admin"'
+              python3 -c 'import sys; h=open(sys.argv[1]).read().lower(); assert "set-cookie: watcher_session=" in h and "; secure" in h and "; httponly" in h and "samesite=strict" in h' "$header_file"
+              curl --insecure --fail --silent -b "$cookie_file" ${base_url}/api/auth/me | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["username"] == "ciadmin"'
+              sudo install -d -m 700 -o 1000 -g 1000 "$WATCHER_LOCAL_SOCKET_DIR"
+              docker run -d --name watcher-local-fixture --user 1000:1000 --mount "type=bind,src=$WATCHER_LOCAL_SOCKET_DIR,dst=/socket" --mount "type=bind,src=$PWD/integration/local-socket-fixture.cjs,dst=/fixture.cjs,readonly" node:22-bookworm-slim node /fixture.cjs
+              for n in $(seq 1 20); do if sudo test -S "$WATCHER_LOCAL_SOCKET_DIR/engine.sock"; then break; fi; sleep 1; done
+              sudo test -S "$WATCHER_LOCAL_SOCKET_DIR/engine.sock"
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml -f compose.local-inference.yaml up -d --no-build --wait
+              caddy_address=$(docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml port caddy 443)
+              test "${caddy_address%:*}" = 127.0.0.1
+              base_url="https://localhost:${caddy_address##*:}"
+              provider=$(curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"type":"local-socket","name":"Fixture"}' ${base_url}/api/admin/providers | python3 -c 'import json,sys; print(json.load(sys.stdin)["provider"]["id"])')
+              model=$(curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"model":"fixture-local"}' "${base_url}/api/admin/providers/$provider/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"]["id"])')
+              curl --insecure --fail --silent -b "$cookie_file" -X PATCH -H 'content-type: application/json' -H 'x-watcher-request: 1' --data '{"enabled":true}' "${base_url}/api/admin/providers/$provider" >/dev/null
+              curl --insecure --fail --silent -b "$cookie_file" -H 'content-type: application/json' -H 'x-watcher-request: 1' --data "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"fixture\"}]}" ${base_url}/api/chat/completions | grep -q 'fixture local response'
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml exec -T watcher node server/backup.mjs backup /app/data/watcher.sqlite /app/data/snapshot.sqlite
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml stop
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml run --rm --no-deps -T watcher node server/backup.mjs restore /app/data/snapshot.sqlite /app/data/restored.sqlite --invalidate-access
+              export WATCHER_DB_PATH=/app/data/restored.sqlite
+              docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml up -d --wait
+              caddy_address=$(docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml port caddy 443)
+              test "${caddy_address%:*}" = 127.0.0.1
+              base_url="https://localhost:${caddy_address##*:}"
+              code=$(curl --insecure --silent -o /dev/null -w '%{http_code}' -b "$cookie_file" ${base_url}/api/auth/me)
+              test "$code" = 401
+              curl --insecure --fail --silent -H 'content-type: application/json' -H 'x-watcher-request: 1' -H "origin: $base_url" --data '{"username":"ciadmin","password":"synthetic-ci-password"}' ${base_url}/api/auth/login | python3 -c 'import json,sys; assert json.load(sys.stdin)["user"]["role"] == "admin"'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose -p watcher-host-check -f compose.single-host.yaml -f integration/compose.ci-ports.yaml logs
+          exit 1
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-test-results
+          path: test-results/
+          if-no-files-found: ignore
+  package:
+    needs: [test, dependency-audit, mcp-sdk, container, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create versioned source package
+        id: archive
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]; then
+            echo 'Invalid package version' >&2
+            exit 1
+          fi
+          revision=$(git rev-parse HEAD)
+          name="watcher-${version}-${revision:0:12}"
+          mkdir -p package-output
+          git archive --format=tar.gz --prefix=watcher/ HEAD > "package-output/${name}.tar.gz"
+          (cd package-output && sha256sum "${name}.tar.gz" > "${name}.sha256")
+          printf 'version=%s\nrevision=%s\nstatus=pre-alpha\n' "$version" "$revision" > "package-output/${name}.txt"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Build and check the packaged source
+        env:
+          PACKAGE_NAME: ${{ steps.archive.outputs.name }}
+        run: |
+          (cd package-output && sha256sum --check "${PACKAGE_NAME}.sha256")
+          mkdir package-check
+          tar -xzf "package-output/${PACKAGE_NAME}.tar.gz" -C package-check
+          docker build -t watcher:package-check package-check/watcher
+          docker run -d --name watcher-package-check -p 127.0.0.1:3001:3000 watcher:package-check
+          trap 'docker rm -f watcher-package-check >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3001/api/health; then
+              curl --fail --silent http://127.0.0.1:3001/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker logs watcher-package-check
+          exit 1
+      - name: Export and verify the CI-built image
+        env:
+          PACKAGE_NAME: ${{ steps.archive.outputs.name }}
+          WATCHER_DOMAIN: localhost
+          WATCHER_SECRET_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        run: |
+          export WATCHER_IMAGE="watcher:${PACKAGE_NAME#watcher-}"
+          mkdir image-output
+          docker tag watcher:package-check "$WATCHER_IMAGE"
+          platform=$(docker image inspect "$WATCHER_IMAGE" --format '{{.Os}}/{{.Architecture}}')
+          docker save "$WATCHER_IMAGE" | gzip -1 > "image-output/${PACKAGE_NAME}-image.tar.gz"
+          (cd image-output && sha256sum "${PACKAGE_NAME}-image.tar.gz" > "${PACKAGE_NAME}-image.sha256")
+          printf 'image=%s\nplatform=%s\nstatus=pre-alpha\n' "$WATCHER_IMAGE" "$platform" > "image-output/${PACKAGE_NAME}-image.txt"
+          (cd image-output && sha256sum --check "${PACKAGE_NAME}-image.sha256")
+          docker image rm watcher:package-check "$WATCHER_IMAGE"
+          docker load --input "image-output/${PACKAGE_NAME}-image.tar.gz"
+          trap 'docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml -f package-check/watcher/integration/compose.ci-ports.yaml down -v' EXIT
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml -f package-check/watcher/integration/compose.ci-ports.yaml run --pull never --rm -T watcher node -e 'process.exit(0)'
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml -f package-check/watcher/integration/compose.ci-ports.yaml up -d --no-build --wait
+          caddy_address=$(docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml -f package-check/watcher/integration/compose.ci-ports.yaml port caddy 443)
+          test "${caddy_address%:*}" = 127.0.0.1
+          base_url="https://localhost:${caddy_address##*:}"
+          for i in $(seq 1 30); do
+            if curl --insecure --fail --silent ${base_url}/api/health; then
+              curl --insecure --fail --silent ${base_url}/ | grep -q '<div id="root">'
+              exit $?
+            fi
+            sleep 1
+          done
+          docker compose -p watcher-image-check -f package-check/watcher/compose.single-host.yaml -f package-check/watcher/integration/compose.ci-ports.yaml logs
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: package-output/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}-image
+          path: image-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

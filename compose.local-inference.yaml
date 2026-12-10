@@ -1,0 +1,6 @@
+services:
+  watcher:
+    environment:
+      WATCHER_LOCAL_INFERENCE_SOCKET: /run/watcher-local/engine.sock
+    volumes:
+      - ${WATCHER_LOCAL_SOCKET_DIR:?Set WATCHER_LOCAL_SOCKET_DIR to the protected host socket directory}:/run/watcher-local:ro
