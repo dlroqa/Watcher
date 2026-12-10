@@ -787,6 +787,15 @@ test('memory keyword results page without losing selections',async({page})=>{
     await page.getByRole('button',{name:'Save memory'}).click();
     await expect(page.getByLabel('New memory')).toHaveValue('');
   }
+  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await page.getByRole('button',{name:'Select shown for indexing'}).click();
+  await expect(page.getByText('25 of 26 memories selected for indexing.')).toBeVisible();
+  await page.getByRole('button',{name:'Next memory results'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(1);
+  await page.getByLabel('Memory browse order').selectOption('text');
+  await expect(page.locator('.recall-item')).toHaveCount(25);
+  await expect(page.getByRole('button',{name:'Previous memory results'})).toBeDisabled();
+  await page.getByRole('button',{name:'Clear indexing selection'}).click();
   await page.getByLabel('Search saved memories').fill('orchard');
   await expect(page.locator('.recall-item')).toHaveCount(25);
   await page.getByRole('button',{name:'Select shown for indexing'}).click();
