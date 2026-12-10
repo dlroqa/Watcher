@@ -53,3 +53,5 @@ Administrators can filter registered model IDs within each provider. Filtering i
 New model registrations, discovered IDs and pagination cursors reject unpaired Unicode surrogates, which cannot be represented consistently in UTF-8 and URLs. Valid Unicode model IDs remain supported; existing database records are not rewritten.
 
 Synthetic streaming checks require at least one non-whitespace text character. Earlier check evidence is invalidated under this stricter rule and must be rerun; a successful check remains a limited synthetic observation, not a guarantee of provider behavior.
+
+The administrator interface permits one model discovery request at a time per provider and offers a stop control. Stopping preserves existing results, if any, and discards a late response; changing provider configuration or leaving the interface also signals cancellation and clears stale results. Cancellation is best effort and cannot undo a request already received by the provider.
