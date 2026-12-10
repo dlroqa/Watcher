@@ -114,3 +114,13 @@ test('optional phrase matching supports unsegmented and normalized text without 
   assert.equal(search('東京','phrase')[0].keywordCoverage,1);assert.deepEqual(search('   ','phrase'),[]);
   assert.throws(()=>search('東京','invalid'),/keyword mode/);
 });
+
+test('optional mark folding supports accent variants while retaining the default',()=>{
+  const docs=[{id:'accent',scope:'a',text:'Café notes'},{id:'plain',scope:'a',text:'cafe notes'}];
+  const base={documents:docs,scope:'a',query:'cafe'};
+  assert.deepEqual(hybridRetrieve(base).map(item=>item.id),['plain']);
+  assert.deepEqual(hybridRetrieve({...base,foldMarks:true}).map(item=>item.id),['accent','plain']);
+  assert.deepEqual(hybridRetrieve({...base,query:'FÉ NO',keywordMode:'phrase',foldMarks:true}).map(item=>item.id),['accent','plain']);
+  assert.deepEqual(hybridRetrieve({...base,query:'\u0301',keywordMode:'phrase',foldMarks:true}),[]);
+  assert.throws(()=>hybridRetrieve({...base,foldMarks:'yes'}),/folding/);
+});

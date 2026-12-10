@@ -7,20 +7,22 @@ function vector(value,dimension){
   for(const n of value){if(typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e6)return null;norm+=n*n;}
   return norm>0&&Number.isFinite(norm)?Math.sqrt(norm):null;
 }
-function tokens(text){return [...new Set(text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
+function normalize(text,foldMarks){const lower=text.toLowerCase();return foldMarks?lower.normalize('NFD').replace(/\p{M}+/gu,'').normalize('NFC'):lower.normalize('NFC');}
+function tokens(text,foldMarks){return [...new Set(normalize(text,foldMarks).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[])];}
 
 /** Rank a single authorized scope; embeddings from different models never mix. */
-export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,offset=0,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',matchMode='either',includeDetails=false,signal}={}){
+export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,limit=10,offset=0,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',foldMarks=false,matchMode='either',includeDetails=false,signal}={}){
   if(!Array.isArray(documents)||documents.length>MAX_DOCUMENTS||typeof scope!=='string'||!scope||scope.length>256||typeof query!=='string'||query.length>MAX_QUERY||!Number.isInteger(limit)||limit<1||limit>1000)throw new Error('Invalid retrieval request');
   if(!Number.isInteger(offset)||offset<0||offset>MAX_DOCUMENTS)throw new Error('Invalid retrieval offset');
   if(typeof includeDetails!=='boolean')throw new Error('Invalid retrieval detail option');
   if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
   if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
   if(!['words','phrase'].includes(keywordMode))throw new Error('Invalid keyword mode');
+  if(typeof foldMarks!=='boolean')throw new Error('Invalid mark folding option');
   if(!['either','both'].includes(matchMode))throw new Error('Invalid match mode');
   if(signal!==undefined&&!(signal instanceof AbortSignal))throw new Error('Invalid cancellation signal');
   if(signal?.aborted)throw new Error('Retrieval cancelled');
-  const terms=tokens(query),phrase=query.trim().toLowerCase().normalize('NFC'),hasEmbedding=embedding!==undefined;
+  const terms=tokens(query,foldMarks),phrase=normalize(query.trim(),foldMarks),hasEmbedding=embedding!==undefined;
   const queryNorm=hasEmbedding?vector(embedding):null;
   if(matchMode==='both'&&!hasEmbedding)throw new Error('Both match mode requires an embedding');
   if(hasEmbedding&&(!queryNorm||typeof embeddingModel!=='string'||!embeddingModel||embeddingModel.length>256))throw new Error('Invalid query embedding');
@@ -31,7 +33,7 @@ export function hybridRetrieve({documents,scope,query,embedding,embeddingModel,l
     if(!doc||doc.scope!==scope)continue;
     if(typeof doc.id!=='string'||!doc.id||doc.id.length>256||seen.has(doc.id)||typeof doc.text!=='string'||doc.text.length>MAX_TEXT)throw new Error('Invalid retrieval document');
     seen.add(doc.id);
-    const lexical=keywordMode==='phrase'?(phrase&&doc.text.toLowerCase().normalize('NFC').includes(phrase)?1:0):(()=>{const words=new Set(tokens(doc.text));return terms.length?terms.filter(term=>words.has(term)).length/terms.length:0;})();
+    const lexical=keywordMode==='phrase'?(phrase&&normalize(doc.text,foldMarks).includes(phrase)?1:0):(()=>{const words=new Set(tokens(doc.text,foldMarks));return terms.length?terms.filter(term=>words.has(term)).length/terms.length:0;})();
     if(lexical&&lexical>=minKeywordCoverage)keyword.push({id:doc.id,score:lexical});
     if(hasEmbedding&&doc.embeddingModel===embeddingModel&&doc.embedding!==undefined){
       const norm=vector(doc.embedding,embedding.length);

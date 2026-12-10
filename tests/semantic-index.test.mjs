@@ -129,3 +129,11 @@ test('reranking uses the last query vector and only selected indexed documents',
   assert.deepEqual(result,await direct.search('garden',{includeDetails:true}));
   assert.deepEqual(index.rerank([]),[]);assert.throws(()=>index.rerank(['b','b']),/selection/);index.clearSearch();assert.throws(()=>index.rerank(['b']),/No semantic search/);assert.equal(index.size,3);index.dispose();assert.throws(()=>index.rerank(['b']),/disposed/);direct.dispose();
 });
+
+test('semantic search and local reranking preserve optional mark folding',async()=>{
+  let queries=0;const local={model:'fixture',dimensions:2,embed:async(_text,{purpose})=>{if(purpose==='query')queries++;return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'accent',text:'café'}]});
+  await assert.rejects(index.search('cafe',{foldMarks:'yes'}),/folding/);assert.equal(queries,0);
+  assert.deepEqual((await index.search('cafe',{foldMarks:true,matchMode:'both'})).map(item=>item.id),['accent']);
+  assert.deepEqual(index.rerank(['accent']).map(item=>item.id),['accent']);assert.equal(queries,1);index.dispose();
+});

@@ -31,7 +31,7 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
       const allowed=new Set(ids),documents=indexed.filter(item=>allowed.has(item.id));
       return hybridRetrieve({...lastSearch,documents});
     },
-    async search(query,{limit=10,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',matchMode='either',includeDetails=false,signal:searchSignal}={}){
+    async search(query,{limit=10,minSemanticScore=0,minKeywordCoverage=0,keywordMode='words',foldMarks=false,matchMode='either',includeDetails=false,signal:searchSignal}={}){
       checkSignal(searchSignal);if(disposed)throw new Error('Semantic index disposed');
       if(typeof query!=='string'||!query.trim()||query.length>MAX_QUERY)throw new Error('Invalid semantic query');
       if(!Number.isInteger(limit)||limit<1||limit>MAX_DOCUMENTS)throw new Error('Invalid retrieval limit');
@@ -39,6 +39,7 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
       if(typeof minSemanticScore!=='number'||!Number.isFinite(minSemanticScore)||minSemanticScore<0||minSemanticScore>1)throw new Error('Invalid semantic threshold');
       if(typeof minKeywordCoverage!=='number'||!Number.isFinite(minKeywordCoverage)||minKeywordCoverage<0||minKeywordCoverage>1)throw new Error('Invalid keyword coverage');
       if(!['words','phrase'].includes(keywordMode))throw new Error('Invalid keyword mode');
+      if(typeof foldMarks!=='boolean')throw new Error('Invalid mark folding option');
       if(!['either','both'].includes(matchMode))throw new Error('Invalid match mode');
       if(busy)throw new Error('Semantic search already running');
       if(!indexed.length)return [];
@@ -50,7 +51,7 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
         const embedding=checkVector(result,dimensions);
         if(disposed)throw new Error('Semantic index disposed');checkSignal(controller.signal);
-        const options={scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,keywordMode,matchMode,includeDetails};const ranked=hybridRetrieve({...options,documents:indexed,signal:controller.signal});lastSearch=options;return ranked;
+        const options={scope,query,embedding,embeddingModel:model,limit,minSemanticScore,minKeywordCoverage,keywordMode,foldMarks,matchMode,includeDetails};const ranked=hybridRetrieve({...options,documents:indexed,signal:controller.signal});lastSearch=options;return ranked;
       }finally{searchSignal?.removeEventListener('abort',cancel);activeSearch=null;busy=false;}
     }
   };
