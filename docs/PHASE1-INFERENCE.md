@@ -59,3 +59,5 @@ The administrator interface permits one model discovery request at a time per pr
 Administrators can stop an in-progress synthetic model check. Watcher signals cancellation and does not report success for a response received after the stop; the provider may already have received the prompt, and the attempt may have counted against quota or incurred charges. A check could finish server-side just before cancellation, so refresh the administration screen to inspect any saved evidence.
 
 Chat users can locally filter their authorized model list by provider, model ID or declared revision. The selected model remains listed if it does not match, and filtering never changes the selection or authorization. Refreshing the list still clears a model that is no longer available; users choose a replacement explicitly. The filter is cleared when the account session ends.
+
+Returning from administration refreshes the authorized model list using the same rules as the chat refresh button. If the selected model is no longer available, Watcher clears the selection and asks the user to choose another; it does not silently route the existing draft to a different model.

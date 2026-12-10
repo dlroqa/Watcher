@@ -74,7 +74,14 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.route('**/api/models',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Fixture unavailable'})}));
   await refresh.click();await expect(page.getByRole('alert')).toContainText('Could not refresh models');
   await expect(selector).toHaveValue('new-model');await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Draft kept during refresh');
-  await page.unroute('**/api/models');await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');await page.getByLabel('Message',{exact:true}).clear();
+  await page.unroute('**/api/models');await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');
+  await page.route('**/api/models',handler);await refresh.click();await expect(selector.locator('option[value="new-model"]')).toHaveCount(1);
+  await page.getByLabel('Message',{exact:true}).fill('Keep this draft after administration');await page.getByRole('button',{name:'Administration'}).click();
+  await expect(page.getByRole('heading',{name:'Administration'})).toBeVisible();await page.unroute('**/api/models',handler);await page.route('**/api/models',removed);
+  await page.getByRole('button',{name:'Back to chat'}).click();await expect(selector).toHaveValue('');
+  await expect(page.getByRole('status')).toContainText('selected model is no longer available');await expect(page.getByLabel('Message',{exact:true})).toHaveValue('Keep this draft after administration');
+  await expect(page.getByRole('button',{name:'Send'})).toBeDisabled();await selector.selectOption('new-model');
+  await page.unroute('**/api/models',removed);await refresh.click();await expect(selector).toHaveValue('');await selector.selectOption('test-model');await page.getByLabel('Message',{exact:true}).clear();
   }
   {
   await page.getByRole('button',{name:'Encrypted memories'}).click();
