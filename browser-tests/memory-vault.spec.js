@@ -297,3 +297,24 @@ test('writes committing after lock notify other instances and locked listings do
     {mode:'deleteIfUnchanged',locked:true,notifiedAfterCommit:true,value:null}
   ],listingRejected:true});
 });
+
+test('batch imports are encrypted, atomic and reject collisions and key changes',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault}=await import('/memory-vault-test-module.js'),vault=await createMemoryVault('batch','correct horse battery staple');
+    await vault.put('existing',{text:'existing'});await vault.putNewMany([{id:'one',value:{text:'private first'}},{id:'two',value:{text:'private second'}}]);
+    let collision=false;try{await vault.putNewMany([{id:'new',value:{text:'new'}},{id:'existing',value:{text:'overwrite'}}]);}catch{collision=true;}
+    let duplicate=false;try{await vault.putNewMany([{id:'duplicate',value:{}},{id:'duplicate',value:{}}]);}catch{duplicate=true;}
+    let overflow=false;try{await vault.putNewMany(Array.from({length:1000},(_,i)=>({id:`overflow-${i}`,value:{text:'x'}})));}catch{overflow=true;}
+    const subtle=crypto.subtle,original=subtle.encrypt;let started,release;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+    Object.defineProperty(subtle,'encrypt',{configurable:true,value:function(...args){delete subtle.encrypt;started();return gate.then(()=>original.apply(this,args));}});
+    let rotated=false;try{const pending=vault.putNewMany([{id:'late',value:{text:'old key'}}]).then(()=>false,()=>true);await ready;await vault.changePassphrase('another long vault passphrase');release();rotated=await pending;}finally{release();delete subtle.encrypt;}
+    const ids=await vault.listIds(),existing=await vault.get('existing'),one=await vault.get('one'),two=await vault.get('two'),late=await vault.get('late');
+    const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-memory-vault');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    const stored=await new Promise((resolve,reject)=>{const request=db.transaction('records').objectStore('records').get(['batch','one']);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    const plaintext=new TextDecoder().decode(stored.ciphertext).includes('private first');db.close();vault.lock();
+    return {collision,duplicate,overflow,rotated,ids,existing,one,two,late,plaintext};
+  });
+  expect(result).toEqual({collision:true,duplicate:true,overflow:true,rotated:true,ids:['existing','one','two'],existing:{text:'existing'},one:{text:'private first'},two:{text:'private second'},late:null,plaintext:false});
+});

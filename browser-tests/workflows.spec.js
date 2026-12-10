@@ -828,3 +828,20 @@ test('memory keyword results page without losing selections',async({page})=>{
   await expect(page.getByRole('button',{name:'Previous memory results'})).toBeDisabled();
   expect(embeddingCalls).toBe(28);
 });
+
+test('reviewed plaintext documents import as new encrypted memories',async({page})=>{
+  await login(page,'browseruser');await page.getByRole('button',{name:'Encrypted memories'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('import test passphrase');await page.getByLabel('Confirm passphrase for new vault').fill('import test passphrase');await page.getByRole('button',{name:'Create vault'}).click();
+  await page.getByLabel('New memory').fill('Existing memory');await page.getByRole('button',{name:'Save memory'}).click();await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
+  const data={format:'watcher-memory-documents',version:1,documents:[{id:'old-one',text:'Imported \u202efirst',sourceIncomplete:true},{id:'old-two',text:'Imported second'}]};
+  await page.getByLabel('Plaintext memory document file').setInputFiles({name:'memories.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+  await expect(page.getByRole('heading',{name:'Review 2 documents'})).toBeVisible();await expect(page.getByText('Imported ⟦U+202E⟧first')).toBeVisible();
+  await expect(page.locator('.recall-item')).toHaveCount(1);
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Import reviewed documents'}).click();await expect(page.locator('.recall-item')).toHaveCount(1);
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Import reviewed documents'}).click();
+  await expect(page.getByRole('status')).toContainText('Imported 2 new encrypted memories on this device.');await expect(page.locator('.recall-item')).toHaveCount(3);
+  await page.getByRole('button',{name:'Lock vault'}).click();await page.getByLabel('Vault passphrase',{exact:true}).fill('import test passphrase');await page.getByRole('button',{name:'Unlock vault'}).click();
+  await expect(page.locator('.recall-item')).toHaveCount(3);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
+  await expect(page.locator('.recall-item').filter({hasText:'Imported second'})).toBeVisible();
+  const incompleteImport=page.locator('.recall-item').filter({hasText:'Includes an incomplete assistant response'});await expect(incompleteImport).toHaveCount(1);await expect(incompleteImport).toContainText('Imported \u202efirst');
+});

@@ -24,6 +24,14 @@ function writeMemory(db,account,id,encrypted,stamp,expected=null){return new Pro
   vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.value.id!==id){count++;total+=c.value.ciphertext?.byteLength||0;}else if(expected!==null){found=true;let current;try{current=JSON.stringify(packed(c.value));}catch{}if(current!==expected){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}}c.continue();return;}if(expected!==null&&!found){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}if(count>=MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; delete memories before saving more.';tx.abort();return;}store.put({account,id,...encrypted});};};
   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
 });}
+// Add a prepared batch only if the key and capacity remain valid. Existing
+// records are never overwritten, including when a generated ID collides.
+function writeNewMemories(db,account,records,stamp){return new Promise((resolve,reject)=>{
+  let count=0,total=records.reduce((sum,record)=>sum+record.ciphertext.byteLength,0),reason='Memory import failed';
+  const ids=new Set(records.map(record=>record.id)),tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
+  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(ids.has(c.value.id)){reason='Memory ID already exists; nothing was imported.';tx.abort();return;}count++;total+=c.value.ciphertext?.byteLength||0;c.continue();return;}if(count+records.length>MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; nothing was imported.';tx.abort();return;}for(const record of records)store.add({account,...record});};};
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
+});}
 function base64(bytes){const array=new Uint8Array(bytes);let binary='';for(let i=0;i<array.length;i++)binary+=String.fromCharCode(array[i]);return btoa(binary);}
 function bytes(text,max){if(typeof text!=='string'||text.length>Math.ceil(max/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text))throw new Error('Invalid vault backup');const binary=atob(text);if(binary.length>max)throw new Error('Invalid vault backup');return Uint8Array.from(binary,c=>c.charCodeAt(0));}
 function packed(record){return {iv:base64(record.iv),ciphertext:base64(record.ciphertext)};}
@@ -110,6 +118,22 @@ class MemoryVault{
     if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
     const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));this.#unlocked();
     await writeMemory(this.#db,this.#account,id,encrypted,this.#stamp);this.#notify();
+  }
+  async putNewMany(entries){
+    const key=this.#unlocked(),stamp=this.#stamp;
+    if(!Array.isArray(entries)||!entries.length||entries.length>MAX_BACKUP_RECORDS)throw new Error('Invalid memory import');
+    const seen=new Set(),records=[];let total=0;
+    for(const entry of entries){
+      if(!entry||typeof entry!=='object'||Array.isArray(entry))throw new Error('Invalid memory import');
+      const {id,value}=entry;identifier(id);if(id==='$verifier'||seen.has(id))throw new Error('Invalid memory import');seen.add(id);
+      let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}
+      if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
+      const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));
+      if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');
+      total+=encrypted.ciphertext.byteLength;if(total>MAX_VAULT_CIPHERTEXT)throw new Error('Vault is full; nothing was imported.');records.push({id,...encrypted});
+    }
+    if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');
+    await writeNewMemories(this.#db,this.#account,records,stamp);this.#notify();
   }
   async replace(id,expected,value){
     identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked();

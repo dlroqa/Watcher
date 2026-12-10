@@ -21,3 +21,5 @@
 .memory-comparison-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}.memory-comparison-grid article{min-width:0;padding:12px;border:1px solid #455145;border-radius:8px}.memory-comparison-grid .mcp-description{overflow-wrap:anywhere}
 
 .memory-pages{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+
+.memory-import{margin:20px 0;border-top:1px solid #303830;padding-top:12px}.memory-import-preview{max-height:420px;overflow:auto;border:1px solid #303830;border-radius:8px;padding:8px 12px}.memory-import-preview article+article{border-top:1px solid #303830}.memory-import-preview h4{margin:8px 0}.memory-import-preview p{overflow-wrap:anywhere}
