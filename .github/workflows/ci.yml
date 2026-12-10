@@ -8,6 +8,14 @@ on:
         description: Run the read-only Cloudflare documentation MCP smoke test
         type: boolean
         default: false
+      local_engine:
+        description: Run pinned Ollama and llama.cpp chat smoke tests
+        type: boolean
+        default: false
+      local_embedding:
+        description: Run the pinned local embedding smoke test
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -72,7 +80,7 @@ jobs:
           WATCHER_LIVE_API_KEY: ${{ secrets.WATCHER_LIVE_API_KEY }}
         run: node scripts/live-provider-smoke.mjs
   local-engine-smoke:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[local-engine-check]')
+    if: github.ref == 'refs/heads/alpha/ci-foundation' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[local-engine-check]')) || (github.event_name == 'workflow_dispatch' && inputs.local_engine))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -115,7 +123,7 @@ jobs:
         if: always()
         run: docker rm -f watcher-real-engine || true
   local-embedding-smoke:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/alpha/ci-foundation' && contains(github.event.head_commit.message, '[local-embedding-check]')
+    if: github.ref == 'refs/heads/alpha/ci-foundation' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[local-embedding-check]')) || (github.event_name == 'workflow_dispatch' && inputs.local_embedding))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
