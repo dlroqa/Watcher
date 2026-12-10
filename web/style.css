@@ -8,3 +8,5 @@
 .message-memory{background:transparent;color:#c6d9c3;border:1px solid #435044;border-radius:7px;padding:6px 10px;font-size:12px}.message-memory:disabled{opacity:.45;cursor:not-allowed}
 
 .model-details{margin:8px 24px 0;color:#adb9ac;font-size:12px}.model-details summary{cursor:pointer;color:#d8e6d4}.model-details p{margin:4px 0;overflow-wrap:anywhere}@media(max-width:700px){.model-details{margin:8px 16px 0}}
+
+.model-filter{margin:8px 24px 0;color:#adb9ac;font-size:12px}.model-filter summary{cursor:pointer;color:#d8e6d4}.model-filter label{display:block;margin-top:8px}.model-filter input{display:block;width:min(100%,360px);margin-top:4px;padding:7px;background:#202621;border:1px solid #435044;border-radius:8px;color:#e9ebe8}.model-filter p{margin:4px 0}@media(max-width:700px){.model-filter{margin:8px 16px 0}}
