@@ -363,3 +363,15 @@ test('unlock rejects a vault rotated while its passphrase is being checked',asyn
   });
   expect(result).toEqual({rejected:true,value:{text:'preserved'}});
 });
+
+test('a blocked vault database open closes a late successful connection',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault}=await import('/memory-vault-test-module.js');let closed=false,finish;
+    const late=new Promise(resolve=>{finish=resolve;});
+    Object.defineProperty(indexedDB,'open',{configurable:true,value:()=>{const request={};setTimeout(()=>{request.onblocked();request.result={close(){closed=true;}};request.onsuccess();finish();},0);return request;}});
+    try{const rejected=await createMemoryVault('blocked','a valid long passphrase').then(()=>false,error=>/blocked/.test(error.message));await late;return {rejected,closed};}finally{delete indexedDB.open;}
+  });
+  expect(result).toEqual({rejected:true,closed:true});
+});
