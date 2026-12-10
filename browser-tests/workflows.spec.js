@@ -797,8 +797,8 @@ test('memory keyword results page without losing selections',async({page})=>{
   await expect(page.getByRole('button',{name:'Previous memory results'})).toBeDisabled();
   await page.getByRole('button',{name:'Clear indexing selection'}).click();
   await page.getByLabel('Search saved memories').fill('órchard');await expect(page.getByText('No matching memories.')).toBeVisible();
-  await page.getByLabel('Ignore accents and marks in keyword matching').check();await expect(page.locator('.recall-item')).toHaveCount(25);
-  await page.getByLabel('Ignore accents and marks in keyword matching').uncheck();await page.getByLabel('Search saved memories').fill('orchard');
+  await page.getByLabel('Ignore accents and marks').check();await expect(page.locator('.recall-item')).toHaveCount(25);
+  await page.getByLabel('Ignore accents and marks').uncheck();await page.getByLabel('Search saved memories').fill('orchard');
   await expect(page.locator('.recall-item')).toHaveCount(25);
   await page.getByRole('button',{name:'Select shown for indexing'}).click();
   await expect(page.getByText('25 of 26 memories selected for indexing.')).toBeVisible();
