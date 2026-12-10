@@ -148,9 +148,10 @@ class MemoryVault{
     await writeMemory(this.#db,this.#account,id,encrypted,stamp,JSON.stringify(packed(record)));this.#notify();
   }
   async get(id){
-    identifier(id);const key=this.#unlocked(),record=await get(this.#db,'records',[this.#account,id]);this.#unlocked();
+    identifier(id);const key=this.#unlocked(),stamp=this.#stamp,record=await get(this.#db,'records',[this.#account,id]);this.#assertKey(key,stamp);
     if(!record)return null;
-    try{const text=decoder.decode(await decrypt(key,this.#account,id,record));this.#unlocked();return JSON.parse(text);}catch{throw new Error('Memory could not be decrypted');}
+    let value;try{value=JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record)));}catch{throw new Error('Memory could not be decrypted');}
+    this.#assertKey(key,stamp);return value;
   }
   async deleteIfUnchanged(id,expected){
     identifier(id);if(id==='$verifier')throw new Error('Invalid vault identifier');const key=this.#unlocked(),stamp=this.#stamp;
