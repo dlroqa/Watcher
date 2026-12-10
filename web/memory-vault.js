@@ -12,7 +12,7 @@ const aad=(account,id)=>encoder.encode(JSON.stringify(['watcher-memory-vault',1,
 function identifier(value){if(typeof value!=='string'||!value||value.length>256)throw new Error('Invalid vault identifier');}
 function passphrase(value){if(typeof value!=='string'||value.length<12||value.length>1024)throw new Error('Passphrase must contain 12–1024 characters');}
 function newPassphrase(value){passphrase(value);if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value))throw new Error('New passphrase must contain valid Unicode');}
-async function database(){return new Promise((resolve,reject)=>{let abandoned=false;const request=indexedDB.open(DATABASE,1);request.onupgradeneeded=()=>{if(abandoned){request.transaction.abort();return;}request.result.createObjectStore('vaults',{keyPath:'account'});request.result.createObjectStore('records',{keyPath:['account','id']});};request.onsuccess=()=>{if(abandoned){request.result.close();return;}resolve(request.result);};request.onerror=()=>reject(request.error);request.onblocked=()=>{abandoned=true;reject(new Error('Vault database blocked'));};});}
+async function database(){return new Promise((resolve,reject)=>{let abandoned=false;const request=indexedDB.open(DATABASE,1);request.onupgradeneeded=()=>{if(abandoned){request.transaction.abort();return;}request.result.createObjectStore('vaults',{keyPath:'account'});request.result.createObjectStore('records',{keyPath:['account','id']});};request.onsuccess=()=>{const db=request.result;if(abandoned){db.close();return;}db.onversionchange=()=>db.close();resolve(db);};request.onerror=()=>reject(request.error);request.onblocked=()=>{abandoned=true;reject(new Error('Vault database blocked'));};});}
 async function keyFor(password,salt){const material=await crypto.subtle.importKey('raw',encoder.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:ITERATIONS},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
 async function encrypt(key,account,id,value){const iv=crypto.getRandomValues(new Uint8Array(12));const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(account,id)},key,value);return {iv,ciphertext};}
 async function decrypt(key,account,id,record){return crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:aad(account,id)},key,record.ciphertext);}
@@ -109,10 +109,10 @@ export async function unlockMemoryVault(account,password){
 }
 class MemoryVault{
   #db;#account;#key;#channel;#stamp;
-  constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=openChannel();}
+  constructor(db,account,key,metadata){this.#db=db;this.#account=account;this.#key=key;this.#stamp=safeStamp(metadata);this.#channel=openChannel();db.addEventListener('versionchange',()=>this.lock());}
   #unlocked(){if(!this.#key)throw new Error('Vault is locked');return this.#key;}
   #assertKey(key,stamp){if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');}
-  onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();};try{this.#channel?.addEventListener('message',handler);}catch{}return ()=>{try{this.#channel?.removeEventListener('message',handler);}catch{}};}
+  onChange(listener){this.#unlocked();if(typeof listener!=='function')throw new Error('Invalid change listener');const handler=event=>{if(event.data?.type==='changed'&&event.data.account===this.#account)listener();},versionHandler=()=>listener();try{this.#channel?.addEventListener('message',handler);}catch{}this.#db.addEventListener('versionchange',versionHandler);return ()=>{try{this.#channel?.removeEventListener('message',handler);}catch{}this.#db.removeEventListener('versionchange',versionHandler);};}
   #notify(){if(!this.#channel){announce(this.#account);return;}try{this.#channel.postMessage({type:'changed',account:this.#account});}catch{}}
   lock(){this.#key=null;closeChannel(this.#channel);this.#channel=null;this.#db.close();}
   async put(id,value){

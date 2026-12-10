@@ -72,3 +72,5 @@ A separate authored literal diagnostic (`integration/fixtures/retrieval-marks.mj
 If opening the vault database is blocked by another connection, Watcher reports the blocked open. If that abandoned open later reaches an upgrade, the upgrade is aborted; if it later succeeds, the newly opened connection is closed. This avoids leaving an unowned connection open after the caller has already received an error.
 
 Browser-local conversation storage reports a blocked database open instead of waiting indefinitely. An abandoned open aborts a later upgrade or closes a late connection; a later storage operation retries. Existing connections close on an IndexedDB version change so they do not hold an upgrade open. This does not encrypt conversations or replace backups.
+
+A vault connection closes when IndexedDB signals a database version change. An unlocked instance also drops its key and signals its registered change listeners, so the screen requires a refresh rather than using a closed connection. A newer database version still requires compatible Watcher code; this does not migrate the vault.

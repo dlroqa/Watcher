@@ -375,3 +375,15 @@ test('a blocked vault database open closes a late successful connection',async({
   });
   expect(result).toEqual({rejected:true,closed:true});
 });
+
+test('vault version changes close the connection and lock the instance',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault}=await import('/memory-vault-test-module.js'),vault=await createMemoryVault('upgrade','a valid long passphrase');
+    await vault.put('note',{text:'preserved'});let notified=false;vault.onChange(()=>{notified=true;});
+    const upgraded=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-memory-vault',2);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('Upgrade remained blocked'));});
+    upgraded.close();const locked=await vault.get('note').then(()=>false,error=>/locked/.test(error.message));return {notified,locked};
+  });
+  expect(result).toEqual({notified:true,locked:true});
+});
