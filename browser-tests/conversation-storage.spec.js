@@ -31,3 +31,17 @@ test('blocked conversation database opens fail and can be retried',async({page})
   });
   expect(result).toEqual({rejected:true,closed:true,retried:true});
 });
+
+test('conversation import rejects collisions without partial writes or cross-account overwrite',async({page})=>{
+  const source=await readFile(new URL('../web/storage.js',import.meta.url),'utf8');
+  await page.route('**/conversation-import-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {saveChat,listChats,importChats}=await import('/conversation-import-test.js');
+    const own={id:'own',userId:'alice',title:'Own',updated:1,messages:[]},other={id:'other',userId:'bob',title:'Other',updated:1,messages:[]};
+    await saveChat(own,null);await saveChat(other,null);
+    const batch=[{id:'new',userId:'alice',title:'New',updated:2,messages:[]},{id:'other',userId:'alice',title:'Overwrite',updated:3,messages:[]}];
+    const rejected=await importChats(batch).then(()=>false,()=>true),alice=await listChats('alice'),bob=await listChats('bob');
+    return {rejected,alice:alice.map(chat=>chat.title),bob:bob.map(chat=>chat.title)};
+  });
+  expect(result).toEqual({rejected:true,alice:['Own'],bob:['Other']});
+});

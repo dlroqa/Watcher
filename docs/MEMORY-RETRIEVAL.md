@@ -74,3 +74,5 @@ If opening the vault database is blocked by another connection, Watcher reports 
 Browser-local conversation storage reports a blocked database open instead of waiting indefinitely. An abandoned open aborts a later upgrade or closes a late connection; a later storage operation retries. Existing connections close on an IndexedDB version change so they do not hold an upgrade open. This does not encrypt conversations or replace backups.
 
 A vault connection closes when IndexedDB signals a database version change. An unlocked instance also drops its key and signals its registered change listeners, so the screen requires a refresh rather than using a closed connection. A newer database version still requires compatible Watcher code; this does not migrate the vault.
+
+Conversation imports assign new IDs and use an atomic add transaction. Browser regression coverage checks that an ID collision with another account’s stored conversation aborts the batch without overwriting it or leaving earlier imported records. Browser account IDs organize local data but are not an encryption or same-origin isolation boundary.
