@@ -22,7 +22,7 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
   return {
     get size(){return indexed.length;},
     dispose(){disposed=true;activeSearch?.abort();indexed.length=0;lastSearch=null;},
-    clearSearch(){lastSearch=null;},
+    clearSearch(){lastSearch=null;activeSearch?.abort();},
     // Reuse the last validated query vector without sending another request.
     rerank(ids){
       if(disposed)throw new Error('Semantic index disposed');

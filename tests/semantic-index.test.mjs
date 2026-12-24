@@ -137,3 +137,19 @@ test('semantic search and local reranking preserve optional mark folding',async(
   assert.deepEqual((await index.search('cafe',{foldMarks:true,matchMode:'both'})).map(item=>item.id),['accent']);
   assert.deepEqual(index.rerank(['accent']).map(item=>item.id),['accent']);assert.equal(queries,1);index.dispose();
 });
+
+test('clearing search state cancels an in-flight query and discards late vectors',async()=>{
+  let started,release,received,reads=0;const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const vector=[1,0];Object.defineProperty(vector,0,{get(){reads++;return 1;}});
+  const local={model:'fixture',dimensions:2,embed:async(text,{purpose,signal})=>{
+    if(purpose==='document'||text==='initial'||text==='after')return [1,0];
+    received=signal;started();await gate;return vector;
+  }};
+  const index=await buildSemanticIndex({scope:'a',adapter:local,documents:[{id:'note',text:'fixture'}]});
+  try{
+    await index.search('initial');assert.equal(index.rerank(['note']).length,1);
+    const pending=index.search('late');await ready;index.clearSearch();assert.equal(received.aborted,true);release();
+    await assert.rejects(pending,/cancelled/);assert.equal(reads,0);assert.throws(()=>index.rerank(['note']),/No semantic search/);
+    assert.equal((await index.search('after'))[0].id,'note');
+  }finally{release();index.dispose();}
+});
