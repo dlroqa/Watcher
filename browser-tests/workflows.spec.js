@@ -950,3 +950,14 @@ test('failed repeated semantic search clears previous results but keeps the inde
   await page.getByRole('button',{name:'Search with semantic index'}).click();await expect(page.getByRole('alert')).toContainText('Fixture embedding failure');await expect(page.locator('.recall-item')).toHaveCount(0);await expect(page.getByText('Index ready',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Search with semantic index'}).click();await expect(page.locator('.recall-item')).toHaveCount(1);expect(calls).toBe(4);
 });
+
+
+test('recall reveals directional controls and confirms adding original characters',async({page})=>{
+  await login(page,'browseruser');const title='Case\u202eTitle',message='searchword\u2066text';
+  const data={format:'watcher-conversations',version:1,conversations:[{title,updated:Date.now(),messages:[{role:'user',content:message}]}]};
+  await page.getByLabel('Import conversation file').setInputFiles({name:'recall.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});await expect(page.getByRole('status')).toHaveText('Imported 1 conversation.');
+  await page.getByRole('button',{name:'Recall from conversations'}).click();await page.getByLabel('Recall keywords').fill('searchword');
+  await expect(page.getByRole('heading',{name:'Case⟦U+202E⟧Title'})).toBeVisible();await expect(page.getByText('searchword⟦U+2066⟧text')).toBeVisible();
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Add excerpt to draft'}).click();await expect(page.getByRole('heading',{name:'Recall from conversations'})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Add excerpt to draft'}).click();await expect(page.getByLabel('Message',{exact:true})).toHaveValue(`Conversation excerpt from ${title} (user):\n${message}`);
+});

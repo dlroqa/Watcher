@@ -90,3 +90,5 @@ Deterministic tests exercise the actual plaintext import parser against malforme
 The source filter can also show only memories marked as plaintext imports or hide those marked records. Like the incomplete-source filter, it applies locally to browsing, keyword search and semantic reranking without another embedding request. It does not change indexing selections. Older imports may lack the marker, and unmarked text is not necessarily locally authored or trustworthy.
 
 New memory saves use an atomic insert rather than an upsert. If a generated ID collides with an existing record, the save fails without overwriting it and the unsaved draft remains available. Conditional edits continue to use their separate snapshot check.
+
+Conversation Recall renders directional formatting controls in titles and excerpts as visible markers during review. Adding an excerpt containing those controls, including in its title, requires confirmation and retains the original characters in the chat draft. Other deceptive content remains possible.
