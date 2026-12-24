@@ -7,6 +7,7 @@ import {createOpenAIProvider,createLocalProvider,formatChatRequest,validateProvi
 import {createLocalInferenceTransport,MAX_LOCAL_REQUEST_BYTES,maxLocalMessagesBytes} from './local-inference-transport.mjs';
 import {acquireLocalLease,releaseLocalLease} from './local-inference-leases.mjs';
 import {acquireProviderAdminLease,releaseProviderAdminLease} from './provider-admin-leases.mjs';
+import {acquireCloudChatLease,releaseCloudChatLease} from './cloud-chat-leases.mjs';
 import {providerErrorCode} from './provider-errors.mjs';
 import {validModelId,validDiscoveryPath} from './model-discovery.mjs';
 import {consumeAuthAttempt} from './rate-limit.mjs';
@@ -206,6 +207,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       localSocketConfigured:!!localTransport,localEmbeddingsEnabled:!!localTransport&&enableLocalEmbeddings===true,
       activeLocalLeases:db.prepare('SELECT count(*) AS count FROM local_inference_leases WHERE expires_at>?').get(now).count,
       activeProviderAdminLeases:db.prepare('SELECT count(*) AS count FROM provider_admin_leases WHERE expires_at>?').get(now).count,
+      activeCloudChatLeases:db.prepare('SELECT count(*) AS count FROM cloud_chat_leases WHERE expires_at>?').get(now).count,
       activeMcpLeases:db.prepare('SELECT count(*) AS count FROM mcp_leases WHERE expires_at>?').get(now).count,
       enabledProviders:db.prepare('SELECT count(*) AS count FROM providers WHERE enabled=1').get().count,
       enabledModels:db.prepare('SELECT count(*) AS count FROM models m JOIN providers p ON p.id=m.provider_id WHERE m.enabled=1 AND p.enabled=1').get().count,
@@ -953,6 +955,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(!usage) return reply.code(429).send({error:'Daily request limit reached'});
     const localLease=selected.is_local?acquireLocalLease(db):null;
     if(selected.is_local&&!localLease)return reply.code(429).send({error:'Too many local inference requests in progress; this attempt counted toward your daily limit'});
+    const cloudLease=selected.is_local?null:acquireCloudChatLease(db);
+    if(!selected.is_local&&!cloudLease)return reply.code(429).send({error:'Too many cloud chat requests in progress; this attempt counted toward your daily limit'});
     const controller=new AbortController();
     const cancel=()=>{if(!reply.raw.writableFinished) controller.abort();};
     reply.raw.once('close',cancel);
@@ -967,7 +971,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     };
     const timer=setInterval(checkSession,1000);timer.unref();
     let cleaned=false;
-    const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);};
+    const cleanup=()=>{if(cleaned)return;cleaned=true;clearInterval(timer);reply.raw.removeListener('close',cancel);if(localLease)releaseLocalLease(db,localLease);if(cloudLease)releaseCloudChatLease(db,cloudLease);};
     checkSession();
     if(controller.signal.aborted){cleanup();return reply.code(403).send({error:'Session or model access changed'});}
     try {upstream=await (selected.is_local?localProvider:inferenceProvider).stream({endpoint:selected.endpoint,credential,authMode:selected.auth_mode,model:selected.model_id,messages,outputLimitParameter:selected.output_limit_parameter,maxOutputTokens,signal:controller.signal});} catch(error) {cleanup();return reply.code(502).send({error:'Provider request failed',code:providerErrorCode(error)});}

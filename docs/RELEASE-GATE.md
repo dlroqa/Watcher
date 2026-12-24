@@ -46,3 +46,5 @@ The operational snapshot counts enabled models with synthetic-check evidence mat
 Audit actor filtering identifies the account that recorded an event, not every account affected by it. It combines with category and pagination; it is not a complete or tamper-proof audit trail.
 
 Schema 36 adds an index for actor-filtered audit history. Large databases may take time and disk space to build it during upgrade. The migration is transactional, and older builds reject schema 36; back up the database and its separate encryption key before upgrading.
+
+Schema 37 adds an independent, shared limit of eight cloud chat streams across gateway instances using the same SQLite database. An attempt rejected at capacity has already counted toward the account’s daily quota. Slots release on stream completion or failure and expire after 150 seconds following a crash; an expired lease cannot prevent a paused process from resuming, so it is not a comprehensive denial-of-service control. The limit does not share local inference or cloud-administration capacity. Older builds reject schema 37; back up the database and its separate encryption key before upgrading.

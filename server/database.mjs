@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=36;
+export const CURRENT_SCHEMA_VERSION=37;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -59,6 +59,7 @@ export function openDatabase(path) {
   END;
   CREATE TABLE IF NOT EXISTS local_inference_leases(id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS provider_admin_leases(id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS cloud_chat_leases(id TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS provider_options(provider_id TEXT PRIMARY KEY REFERENCES providers(id) ON DELETE CASCADE, output_limit_parameter TEXT NOT NULL CHECK(output_limit_parameter IN ('max_tokens','max_completion_tokens','none')));
   CREATE TRIGGER IF NOT EXISTS provider_security_option_insert AFTER INSERT ON provider_options BEGIN
     INSERT INTO provider_security_epochs VALUES(NEW.provider_id,1) ON CONFLICT(provider_id) DO UPDATE SET epoch=epoch+1;
@@ -326,6 +327,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(34);
   INSERT OR IGNORE INTO schema_migrations VALUES(35);
   INSERT OR IGNORE INTO schema_migrations VALUES(36);
+  INSERT OR IGNORE INTO schema_migrations VALUES(37);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}
