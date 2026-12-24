@@ -570,6 +570,7 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByLabel(`New MCP token for ${connectionName}`)).toHaveValue('');
   await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();
+  let releaseAdminCheck,startAdminCheck;const adminCheckGate=new Promise(resolve=>{releaseAdminCheck=resolve;}),adminCheckReady=new Promise(resolve=>{startAdminCheck=resolve;});const slowAdminCheck=async route=>{startAdminCheck();await adminCheckGate;try{await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({tools:[{name:'late_tool'}]})});}catch{}};await page.route('**/api/admin/mcp-connections/*/check',slowAdminCheck);await page.getByRole('button',{name:`Check MCP connection ${connectionName}`}).click();await adminCheckReady;await page.getByRole('button',{name:'Stop MCP connection check'}).click();await expect(page.getByRole('alert')).toContainText('MCP check stopped');await expect(page.getByText('Discovered tools: fixture_tool')).toBeVisible();releaseAdminCheck();await page.unroute('**/api/admin/mcp-connections/*/check',slowAdminCheck);await expect(page.getByText('Discovered tools: late_tool')).toHaveCount(0);
   await page.getByLabel(`New MCP token for ${connectionName}`).fill('second-fixture-token');
   await connectionCard.getByRole('button',{name:'Replace token'}).click();
   await expect(page.getByText('Discovered tools: fixture_tool')).toHaveCount(0);

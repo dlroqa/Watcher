@@ -71,3 +71,5 @@ The manual MCP screen can filter a connection’s discovered tool names locally.
 The manual MCP screen asks before discarding edited tool arguments or a result when refreshing connections, rediscovering the selected connection, selecting a different tool, or returning to chat. Reselecting the same tool preserves the draft. Browser navigation outside these controls can still discard it.
 
 Editing arguments or starting another call retains the previous completed result and its edited excerpt until a later call completes. The screen labels it as the previous result and keeps the original executed arguments available for review. A failed or stopped call does not replace it.
+
+Administrators can stop an in-progress MCP connection check. A stopped check retains any earlier tool names with a stale-results warning and discards late responses; credential changes clear the names and cancel an in-progress check. Cancellation cannot undo contact already made with the remote server.
