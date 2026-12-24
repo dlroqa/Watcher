@@ -8,10 +8,14 @@ async function login(page,name,testInfo){
   if(testInfo){
     let release,started,calls=0;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;});
     const hold=async route=>{calls++;started();await gate;await route.continue();};await page.route('**/api/auth/login',hold);
+    const firstResponse=page.waitForResponse(response=>response.url().endsWith('/api/auth/login')&&response.request().method()==='POST');
     try{await page.getByRole('button',{name:'Sign in'}).click();await entered;await expect(page.getByRole('button',{name:'Signing in…'})).toBeDisabled();
       await page.locator('form.login').evaluate(form=>form.requestSubmit());await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));expect(calls).toBe(1);
     }finally{release();}
-    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();await page.unroute('**/api/auth/login',hold);
+    const response=await firstResponse;await page.unroute('**/api/auth/login',hold);
+    if(response.status()===429){const retry=Number(response.headers()['retry-after']);if(!Number.isInteger(retry)||retry<1||retry>60)throw new Error('Invalid login retry interval');await page.waitForTimeout((retry+1)*1000);await page.getByRole('button',{name:'Sign in'}).click();}
+    else expect(response.ok()).toBe(true);
+    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
   }else{
     for(let attempt=0;attempt<2;attempt++){
       const responsePromise=page.waitForResponse(response=>response.url().endsWith('/api/auth/login')&&response.request().method()==='POST');
