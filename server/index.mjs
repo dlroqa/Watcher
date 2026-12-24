@@ -782,6 +782,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     const getRoleEpoch=()=>db.prepare('SELECT COALESCE((SELECT epoch FROM admin_role_epochs WHERE user_id=?),0) AS epoch').get(request.adminUser.id).epoch,roleEpoch=getRoleEpoch();
     const stillAuthorized=()=>{const user=sessionUser(db,token),current=checkConfiguration(config.id);return !controller.signal.aborted&&!!user&&user.id===request.adminUser.id&&user.role==='admin'&&getRoleEpoch()===roleEpoch&&!!current&&!!current.model_enabled&&!!current.provider_enabled&&current.epoch===config.epoch&&current.provider_epoch===config.provider_epoch&&checkFingerprint(current)===fingerprint;};
     const watch=setInterval(()=>{try{if(stillAuthorized())return;}catch{}controller.abort();},1000);watch.unref();
+    let checkStarted=false;const auditOutcome=outcome=>db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check_${outcome}:${config.id}:${runId}`,Date.now());
     try{
       const day=new Date().toISOString().slice(0,10);
       db.exec('BEGIN IMMEDIATE');
@@ -789,20 +790,20 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
         if(!stillAuthorized()){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator or provider access changed'});}
         const usage=db.prepare("INSERT INTO usage_daily(user_id,day,requests) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET requests=requests+1 WHERE requests<COALESCE((SELECT daily_request_limit FROM user_quotas WHERE user_id=excluded.user_id),(SELECT CAST(value AS INTEGER) FROM settings WHERE key='daily_request_limit'),100) RETURNING requests").get(request.adminUser.id,day);
         if(!usage){db.exec('ROLLBACK');return reply.code(429).send({error:'Daily request limit reached'});}
-        db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}`,Date.now());
+        db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`model.check:${config.id}:${runId}`,Date.now());
         db.prepare('DELETE FROM model_checks WHERE model_id=?').run(config.id);
         db.prepare('INSERT INTO model_check_runs(model_id,run_id) VALUES(?,?) ON CONFLICT(model_id) DO UPDATE SET run_id=excluded.run_id').run(config.id,runId);
-        db.exec('COMMIT');
+        db.exec('COMMIT');checkStarted=true;
       }catch(error){db.exec('ROLLBACK');throw error;}
       await (config.is_local?localProvider:inferenceProvider).check({endpoint:config.endpoint,credential,authMode:config.auth_mode,model:config.model_id,messages:[{role:'user',content:'Reply with the word READY.'}],outputLimitParameter:config.output_limit_parameter,maxOutputTokens:Math.min(64,policy.maxTokens),signal:controller.signal});
       db.exec('BEGIN IMMEDIATE');
       try{
-        if(!stillAuthorized()){db.exec('ROLLBACK');return reply.code(403).send({error:'Administrator or provider access changed'});}
-        if(db.prepare('SELECT run_id FROM model_check_runs WHERE model_id=?').get(config.id)?.run_id!==runId){db.exec('ROLLBACK');return reply.code(409).send({error:'A newer model check started; this result was not recorded'});}
+        if(!stillAuthorized()){auditOutcome('incomplete');db.exec('COMMIT');return reply.code(403).send({error:'Administrator or provider access changed'});}
+        if(db.prepare('SELECT run_id FROM model_check_runs WHERE model_id=?').get(config.id)?.run_id!==runId){auditOutcome('superseded');db.exec('COMMIT');return reply.code(409).send({error:'A newer model check started; this result was not recorded'});}
         const checkedAt=Date.now();db.prepare('INSERT INTO model_checks(model_id,config_hash,checked_at) VALUES(?,?,?) ON CONFLICT(model_id) DO UPDATE SET config_hash=excluded.config_hash,checked_at=excluded.checked_at').run(config.id,fingerprint,checkedAt);
-        db.exec('COMMIT');return {status:'ok',capability:'streaming_chat',checkedAt};
+        auditOutcome('passed');db.exec('COMMIT');return {status:'ok',capability:'streaming_chat',checkedAt};
       }catch(error){db.exec('ROLLBACK');throw error;}
-    }catch(error){return reply.code(502).send({error:'Model check failed; review provider settings and try again',code:providerErrorCode(error)});}
+    }catch(error){if(checkStarted)try{auditOutcome('incomplete');}catch{}return reply.code(502).send({error:'Model check failed; review provider settings and try again',code:providerErrorCode(error)});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();(config.is_local?releaseLocalLease:releaseProviderAdminLease)(db,lease);}
   });
   app.post('/api/admin/providers/:id/discover',{preHandler:admin},async(request,reply)=>{

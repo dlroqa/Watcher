@@ -222,6 +222,7 @@ test('a dispatched model check clears previous evidence, but quota rejection pre
     const pending=app.inject(request);await started;assert.deepEqual((await list()).verified,[]);release();const failed=await pending;assert.equal(failed.statusCode,502);assert.doesNotMatch(failed.body,/private upstream failure/);assert.deepEqual((await list()).verified,[]);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
     fail=false;assert.equal((await app.inject(request)).statusCode,200);assert.deepEqual((await list()).verified,['streaming_chat']);db.prepare('INSERT INTO user_quotas(user_id,daily_request_limit) VALUES(?,3)').run(admin.id);
     assert.equal((await app.inject(request)).statusCode,429);assert.deepEqual((await list()).verified,['streaming_chat']);assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,3);
+    const actions=db.prepare("SELECT action FROM audit_logs WHERE action LIKE 'model.check%' ORDER BY id").all().map(row=>row.action);assert.deepEqual(actions.map(action=>action.split(':')[0]),['model.check','model.check_passed','model.check','model.check_incomplete','model.check','model.check_passed']);for(let i=0;i<actions.length;i+=2)assert.equal(actions[i].split(':').slice(1).join(':'),actions[i+1].split(':').slice(1).join(':'));assert.ok(actions.every(action=>!action.includes('private upstream failure')));
   }finally{release();await app.close();}
 });
 
@@ -236,5 +237,16 @@ test('only the newest started model check can record evidence across instances',
     const request={method:'POST',url:'/api/admin/providers/provider/models/model/check',headers,payload:{confirm:true}};
     const older=first.inject(request);await ready;assert.equal((await second.inject(request)).statusCode,502);release();const stale=await older;assert.equal(stale.statusCode,409);assert.match(stale.json().error,/newer model check/);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
     failNewer=false;assert.equal((await second.inject(request)).statusCode,200);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,1);
+    const outcomes=db.prepare("SELECT action FROM audit_logs WHERE action GLOB 'model.check_*' ORDER BY id").all().map(row=>row.action.split(':')[0]);assert.deepEqual(outcomes,['model.check_incomplete','model.check_superseded','model.check_passed']);
   }finally{release();await first.close();await second.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('model check evidence is not recorded when its success audit event fails',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>Readable.from(['data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: [DONE]\n\n'])});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Cloud','https://example.com/v1/chat/completions','');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    db.exec("CREATE TRIGGER reject_check_success BEFORE INSERT ON audit_logs WHEN NEW.action LIKE 'model.check_passed:%' BEGIN SELECT RAISE(ABORT,'audit fixture failure'); END;");
+    const response=await app.inject({method:'POST',url:'/api/admin/providers/provider/models/model/check',headers,payload:{confirm:true}});assert.equal(response.statusCode,502);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action LIKE 'model.check_incomplete:%'").get().n,1);
+  }finally{await app.close();}
 });
