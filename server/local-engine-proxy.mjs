@@ -52,8 +52,10 @@ export function createLocalEngineProxy({socketPath,port,timeoutMs=120000,private
       let bytes=0;const limit=discovery||embedding?262144:2097152;
       bounded=new Transform({transform(chunk,_encoding,done){bytes+=chunk.length;if(bytes>limit)done(new Error('Response limit'));else done(null,chunk);}});
       upstream.on('error',error=>bounded.destroy(error));bounded.on('error',()=>res.destroy());
-      bounded.once('close',()=>{controller.abort();upstream.destroy();});
-      res.writeHead(200,{'content-type':contentType,'cache-control':'no-store'});upstream.pipe(bounded).pipe(res);
+      const prematureClose=()=>{if(!upstream.readableEnded)bounded.destroy(new Error('Engine response closed unexpectedly'));};
+      upstream.once('close',prematureClose);
+      bounded.once('close',()=>{upstream.removeListener('close',prematureClose);controller.abort();upstream.destroy();});
+      res.writeHead(200,{'content-type':contentType,'cache-control':'no-store'});upstream.pipe(bounded).pipe(res);if(upstream.destroyed&&!upstream.readableEnded)queueMicrotask(prematureClose);
     }catch{cleanup();controller.abort();upstream?.destroy();bounded?.destroy();if(!res.headersSent){res.writeHead(502);res.end();}else res.destroy();}
   });
   server.requestTimeout=Math.min(timeoutMs,30000);

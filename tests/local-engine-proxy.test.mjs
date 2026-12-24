@@ -102,3 +102,17 @@ test('socket proxy rejects engine redirects and oversized model lists',async()=>
   try{await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket});await assert.rejects(transport.discover());await assert.rejects(transport.discover());assert.equal(calls,2);}
   finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('a truncated engine response closes promptly and releases proxy capacity',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-proxy-truncated-')),socket=join(dir,'engine.sock');let calls=0,held,entered;const ready=new Promise(resolve=>{entered=resolve;});
+  const engine=createServer((req,res)=>{req.resume();calls++;if(calls===1){res.writeHead(200,{'content-type':'text/event-stream'});res.write('data: partial\n\n');setTimeout(()=>res.destroy(),30);}else if(calls===2){held=res;entered();}else{res.writeHead(200,{'content-type':'application/json'});res.end('{"data":[]}');}});
+  engine.listen(0,'127.0.0.1');await once(engine,'listening');const proxy=createLocalEngineProxy({socketPath:socket,port:engine.address().port,timeoutMs:10000});
+  const call=()=>new Promise((resolve,reject)=>{const req=request({socketPath:socket,path:'/v1/models'},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});req.on('error',reject);req.end();});
+  try{
+    await proxy.listen();const transport=createLocalInferenceTransport({socketPath:socket}),stream=await transport({body:{model:'fixture',stream:true}});const second=call();await ready;assert.equal(await call(),429);
+    let timer;const ended=(async()=>{try{for await(const _chunk of stream){}return true;}catch{return true;}})();
+    try{assert.equal(await Promise.race([ended,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),2000);})]),true);}finally{clearTimeout(timer);}
+    assert.equal(await call(),200);assert.equal(calls,3);held.writeHead(200,{'content-type':'application/json'});held.end('{"data":[]}');assert.equal(await second,200);
+  }finally{proxy.server.closeAllConnections();await new Promise(resolve=>proxy.server.close(resolve));engine.closeAllConnections();await new Promise(resolve=>engine.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});

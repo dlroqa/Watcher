@@ -37,3 +37,5 @@ Local chat and embedding attempts that pass authorization and reach quota accoun
 Schema 35 adds the cloud provider administration lease pool without rewriting existing local leases. Stop all Watcher processes before upgrading, back up the database and key, then restart the upgraded processes together. Older builds reject schema 35. As with the local pool, a process paused past its lease expiry can temporarily exceed the limit when it resumes.
 
 A deterministic socket fixture also verifies that a broken local chat stream releases its shared lease and allows a subsequent request. This covers the tested disconnect path, not all engine or network failures.
+
+If an engine response closes before ending, the proxy terminates the downstream response and releases its local capacity instead of waiting for the overall deadline. This cannot undo work already processed by the engine; partial chat output remains incomplete.
