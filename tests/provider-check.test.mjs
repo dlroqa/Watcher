@@ -113,9 +113,11 @@ test('administrator confirms a bounded model check and records only matching evi
     assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,1);
     let models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;
     assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);assert.ok(models[0].capabilities.checkedAt);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/operations',headers:ah})).json().enabledModelsWithCurrentChecks,1);
     const modelUrl=`/api/admin/providers/${id}/models/${model}`;
     await app.inject({method:'PATCH',url:modelUrl,headers:ah,payload:{enabled:false}});await app.inject({method:'PATCH',url:modelUrl,headers:ah,payload:{enabled:true}});
     models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,[]);
+    assert.equal((await app.inject({method:'GET',url:'/api/admin/operations',headers:ah})).json().enabledModelsWithCurrentChecks,0);
     assert.equal((await app.inject({method:'POST',url,headers:ah,payload:{confirm:true}})).statusCode,200);
     models=(await app.inject({method:'GET',url:`/api/admin/providers/${id}/models`,headers:ah})).json().models;assert.deepEqual(models[0].capabilities.verified,['streaming_chat']);
 
