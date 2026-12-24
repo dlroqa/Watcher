@@ -1,10 +1,38 @@
-// The plaintext export is untrusted input. Copy only supported, bounded fields.
-export function parseMemoryDocuments(text){
-  if(typeof text!=='string'||text.length>10*1024*1024||new TextEncoder().encode(text).length>10*1024*1024)throw new Error('Invalid memory document file');
-  let value;try{value=JSON.parse(text);}catch{throw new Error('Invalid memory document file');}
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['format','version','documents'].includes(key))||value.format!=='watcher-memory-documents'||value.version!==1||!Array.isArray(value.documents)||!value.documents.length||value.documents.length>1000)throw new Error('Invalid memory document file');
-  const ids=new Set();return value.documents.map(document=>{
-    if(!document||typeof document!=='object'||Array.isArray(document)||Object.keys(document).some(key=>!['id','text','sourceIncomplete'].includes(key))||typeof document.id!=='string'||!document.id||document.id.length>256||ids.has(document.id)||typeof document.text!=='string'||!document.text.trim()||document.text.length>16000||(document.sourceIncomplete!==undefined&&typeof document.sourceIncomplete!=='boolean'))throw new Error('Invalid memory document file');
-    ids.add(document.id);return {text:document.text,...(document.sourceIncomplete===true?{sourceIncomplete:true}:{})};
-  });
-}
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseMemoryDocuments} from '../web/memory-documents.js';
+
+const file=documents=>JSON.stringify({format:'watcher-memory-documents',version:1,documents});
+const invalid=value=>assert.throws(()=>parseMemoryDocuments(value),/Invalid memory document file/);
+
+test('plaintext import preserves text and incomplete warnings without trusting source IDs',()=>{
+  const result=parseMemoryDocuments(file([
+    {id:'original-id',text:'  café \u202eexample  ',sourceIncomplete:true},
+    {id:'second',text:'second memory',sourceIncomplete:false}
+  ]));
+  assert.deepEqual(result,[{text:'  café \u202eexample  ',sourceIncomplete:true},{text:'second memory'}]);
+  assert.ok(result.every(document=>!Object.hasOwn(document,'id')));
+});
+
+test('plaintext import rejects malformed envelopes and unsupported fields',()=>{
+  for(const input of [null,42,'{',JSON.stringify(null),JSON.stringify([]),JSON.stringify({format:'other',version:1,documents:[{id:'a',text:'note'}]}),JSON.stringify({format:'watcher-memory-documents',version:2,documents:[{id:'a',text:'note'}]}),JSON.stringify({format:'watcher-memory-documents',version:1,documents:[{id:'a',text:'note'}],extra:true}),file([])])invalid(input);
+  for(const document of [null,[],{id:'',text:'note'},{id:'a',text:'  '},{id:'a',text:'note',sourceIncomplete:'true'},{id:'a',text:'note',sourceImported:true},{id:'a',text:'note',extra:'private'}])invalid(file([document]));
+  invalid(file([{id:'a',text:'first'},{id:'a',text:'second'}]));
+  invalid('{"format":"watcher-memory-documents","version":1,"documents":[{"id":"a","text":"note","__proto__":{"polluted":true}}]}');
+  assert.equal({}.polluted,undefined);
+});
+
+test('plaintext import enforces record, identifier, and document count limits',()=>{
+  assert.equal(parseMemoryDocuments(file([{id:'x'.repeat(256),text:'x'.repeat(16000)}]))[0].text.length,16000);
+  invalid(file([{id:'x'.repeat(257),text:'note'}]));
+  invalid(file([{id:'a',text:'x'.repeat(16001)}]));
+  const thousand=Array.from({length:1000},(_,i)=>({id:String(i),text:'note'}));
+  assert.equal(parseMemoryDocuments(file(thousand)).length,1000);
+  invalid(file([...thousand,{id:'overflow',text:'note'}]));
+});
+
+test('plaintext import rejects files over the UTF-8 byte limit',()=>{
+  invalid('x'.repeat(10*1024*1024+1));
+  // Fewer than 10 Mi UTF-16 code units, but more than 10 MiB encoded as UTF-8.
+  invalid('é'.repeat(5*1024*1024+1));
+});

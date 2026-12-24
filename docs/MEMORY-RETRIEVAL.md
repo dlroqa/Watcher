@@ -84,3 +84,5 @@ Memory list, comparison and indexing-selection review render directional formatt
 Starting a new semantic search discards the previous query vector and displayed ranking, even when repeating the same query. If the new search fails or is stopped, the document index remains available for retry unless it is independently invalidated; keyword results may be shown instead.
 
 New plaintext document imports retain an encrypted source warning through subsequent edits and manual combined drafts. It appears during memory and indexing-selection review and when adding the memory to chat. The warning records the import path, not the truth or origin of the content; earlier imports and unmarked memories are not established to be trustworthy. Plaintext exports do not authenticate provenance, and reimported documents are marked as imported.
+
+Deterministic tests exercise the actual plaintext import parser against malformed and oversized files, duplicate identifiers, unsupported fields and boundary-sized records. The browser workflow separately checks explicit selection, confirmation and encrypted import.
