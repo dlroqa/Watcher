@@ -25,10 +25,10 @@ This is a snapshot of the Alpha branch, not a production release. “Implemented
 
 Recent work by area:
 
-- **Inference:** Added premature-stream cleanup, tested local lease recovery, and made pinned engine checks manually dispatchable.
-- **MCP:** Made the read-only Cloudflare check manually dispatchable and improved review of legacy connection names.
-- **Memory and conversations:** Added selective imports, paging, source-warning filters, optional mark-insensitive matching, local reranking, and database-open and upgrade recovery.
-- **Operations:** Added visibility into enabled models configured without a provider output-token field.
+- **Inference:** Added recovery for transient failures on later discovery pages, with access changes still invalidating results; pinned engine checks are available separately in Actions.
+- **MCP:** Added local tool filtering, draft-discard confirmation and retention of previous results across argument edits and failed retries; the read-only Cloudflare check remains an opt-in gate.
+- **Memory and conversations:** Kept unsaved memory edits accessible outside current results and made directional controls visible in memory review; selective imports, local reranking and database-open recovery are also available.
+- **Operations:** Added counts for current model-check evidence and enabled models configured without a provider output-token field. These are configuration snapshots, not live health checks.
 
 <details>
 <summary>Detailed milestone history</summary>
