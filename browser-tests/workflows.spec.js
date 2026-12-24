@@ -893,6 +893,7 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   const incompleteImport=page.locator('.recall-item').filter({hasText:'Includes an incomplete assistant response'});await expect(incompleteImport).toHaveCount(1);await expect(incompleteImport).toContainText('Imported ⟦U+202E⟧first');await expect(incompleteImport).toContainText('Imported from a plaintext document');
   const filter=page.getByLabel('Memory source filter');await filter.selectOption('marked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();
   await filter.selectOption('unmarked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
+  await filter.selectOption('imported');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();await filter.selectOption('not-imported');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
   await page.getByLabel('Search saved memories').fill('Imported');await expect(page.getByText('No matching memories.')).toBeVisible();
   await filter.selectOption('marked');await expect(incompleteImport).toBeVisible();await filter.selectOption('all');
   let embeddingCalls=0;const embeddingInputs=[];
@@ -906,6 +907,7 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await expect(page.locator('.recall-item')).toHaveCount(2);expect(embeddingCalls).toBe(3);
   await filter.selectOption('marked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();
   await filter.selectOption('unmarked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();expect(embeddingCalls).toBe(3);
+  await filter.selectOption('imported');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();await filter.selectOption('not-imported');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();expect(embeddingCalls).toBe(3);
   await filter.selectOption('all');await page.getByLabel('Search saved memories').fill('Exísting');await page.getByLabel('Matching signals').selectOption('both');
   await page.getByRole('button',{name:'Search with semantic index'}).click();await expect.poll(()=>embeddingCalls).toBe(4);await expect(page.getByText('No matching memories.')).toBeVisible();
   await page.getByLabel('Ignore accents and marks').check();await page.getByRole('button',{name:'Search with semantic index'}).click();
