@@ -59,3 +59,18 @@ test('audit category filters are admin-only and paginate within the chosen categ
     assert.equal(new Set([...first.events,...second.events].map(event=>event.id)).size,55);
   }finally{await app.close();}
 });
+
+
+test('audit actor and category filters compose across pages',async()=>{
+  const db=openDatabase(':memory:'),app=buildApp(db);
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
+    const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`},insert=db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)');
+    for(let i=0;i<55;i++){insert.run(user.id,`provider.fixture:${i}`,Date.now());insert.run(admin.id,`provider.other:${i}`,Date.now());insert.run(user.id,`mcp.fixture:${i}`,Date.now());}
+    for(const suffix of ['actor=','actor=a&actor=b','actor=%00','actor='+('a'.repeat(129))])assert.equal((await app.inject({method:'GET',url:`/api/admin/audit?${suffix}`,headers})).statusCode,400);
+    assert.equal((await app.inject({method:'GET',url:`/api/admin/audit?actor=${user.id}`,headers:{cookie:`watcher_session=${issueSession(db,user.id)}`}})).statusCode,403);
+    const base=`/api/admin/audit?category=provider&actor=${user.id}`,first=(await app.inject({method:'GET',url:base,headers})).json();
+    assert.equal(first.events.length,50);assert.ok(first.nextBefore);assert.ok(first.events.every(event=>event.actor==='user'&&event.action.startsWith('provider.fixture:')));
+    const second=(await app.inject({method:'GET',url:`${base}&before=${first.nextBefore}`,headers})).json();assert.equal(second.events.length,5);assert.equal(second.nextBefore,null);assert.equal(new Set([...first.events,...second.events].map(event=>event.id)).size,55);
+  }finally{await app.close();}
+});
