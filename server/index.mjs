@@ -238,7 +238,8 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     if(before!==undefined&&(typeof before!=='string'||!/^[1-9][0-9]*$/.test(before)||!Number.isSafeInteger(Number(before))))return reply.code(400).send({error:'Invalid audit cursor'});
     if(category!==undefined&&!['user','session','invitation','provider','model','mcp','connector','settings'].includes(category))return reply.code(400).send({error:'Invalid audit category'});
     if(actor!==undefined&&(typeof actor!=='string'||!actor||actor.length>128||!actor.isWellFormed()||/[\p{Cc}]/u.test(actor)))return reply.code(400).send({error:'Invalid audit actor'});
-    const rows=db.prepare('SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? AND (? IS NULL OR a.action LIKE ?) AND (? IS NULL OR a.actor_id=?) ORDER BY a.id DESC LIMIT 51').all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before),category??null,category?`${category}.%`:null,actor??null,actor??null);
+    const actorClause=actor===undefined?'':' AND a.actor_id=?';
+    const rows=db.prepare(`SELECT a.id,a.action,a.created_at,u.username AS actor FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.id<? AND (? IS NULL OR a.action LIKE ?)${actorClause} ORDER BY a.id DESC LIMIT 51`).all(before===undefined?Number.MAX_SAFE_INTEGER:Number(before),category??null,category?`${category}.%`:null,...(actor===undefined?[]:[actor]));
     const more=rows.length>50,events=rows.slice(0,50);
     return {events,nextBefore:more?events.at(-1).id:null};
   });

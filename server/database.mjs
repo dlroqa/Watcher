@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=35;
+export const CURRENT_SCHEMA_VERSION=36;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -167,6 +167,7 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS usage_daily(user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id,day));
   CREATE TABLE IF NOT EXISTS user_quotas(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, daily_request_limit INTEGER NOT NULL CHECK(daily_request_limit BETWEEN 1 AND 10000));
   CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS audit_logs_actor_id ON audit_logs(actor_id,id);
   CREATE TABLE IF NOT EXISTS auth_limits(bucket TEXT NOT NULL, subject TEXT NOT NULL, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(bucket,subject));
   CREATE INDEX IF NOT EXISTS auth_limits_expiry ON auth_limits(expires_at);
   CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL, used_at INTEGER);
@@ -324,6 +325,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(33);
   INSERT OR IGNORE INTO schema_migrations VALUES(34);
   INSERT OR IGNORE INTO schema_migrations VALUES(35);
+  INSERT OR IGNORE INTO schema_migrations VALUES(36);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

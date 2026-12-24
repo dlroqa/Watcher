@@ -69,6 +69,7 @@ test('audit actor and category filters compose across pages',async()=>{
     for(let i=0;i<55;i++){insert.run(user.id,`provider.fixture:${i}`,Date.now());insert.run(admin.id,`provider.other:${i}`,Date.now());insert.run(user.id,`mcp.fixture:${i}`,Date.now());}
     for(const suffix of ['actor=','actor=a&actor=b','actor=%00','actor='+('a'.repeat(129))])assert.equal((await app.inject({method:'GET',url:`/api/admin/audit?${suffix}`,headers})).statusCode,400);
     assert.equal((await app.inject({method:'GET',url:`/api/admin/audit?actor=${user.id}`,headers:{cookie:`watcher_session=${issueSession(db,user.id)}`}})).statusCode,403);
+    const plan=db.prepare('EXPLAIN QUERY PLAN SELECT a.id FROM audit_logs a WHERE a.id<? AND a.actor_id=? ORDER BY a.id DESC LIMIT 51').all(Number.MAX_SAFE_INTEGER,user.id);assert.ok(plan.some(row=>row.detail.includes('audit_logs_actor_id')));
     const base=`/api/admin/audit?category=provider&actor=${user.id}`,first=(await app.inject({method:'GET',url:base,headers})).json();
     assert.equal(first.events.length,50);assert.ok(first.nextBefore);assert.ok(first.events.every(event=>event.actor==='user'&&event.action.startsWith('provider.fixture:')));
     const second=(await app.inject({method:'GET',url:`${base}&before=${first.nextBefore}`,headers})).json();assert.equal(second.events.length,5);assert.equal(second.nextBefore,null);assert.equal(new Set([...first.events,...second.events].map(event=>event.id)).size,55);

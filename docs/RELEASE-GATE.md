@@ -44,3 +44,5 @@ Passing CI alone does not establish readiness for a release or public deployment
 The operational snapshot counts enabled models with synthetic-check evidence matching their current configuration. This is a point-in-time configuration and evidence count, not a live health check; it does not run a provider request or guarantee compatibility.
 
 Audit actor filtering identifies the account that recorded an event, not every account affected by it. It combines with category and pagination; it is not a complete or tamper-proof audit trail.
+
+Schema 36 adds an index for actor-filtered audit history. Large databases may take time and disk space to build it during upgrade. The migration is transactional, and older builds reject schema 36; back up the database and its separate encryption key before upgrading.
