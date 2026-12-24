@@ -883,7 +883,7 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await page.getByRole('button',{name:'Lock vault'}).click();await page.getByLabel('Vault passphrase',{exact:true}).fill('import test passphrase');await page.getByRole('button',{name:'Unlock vault'}).click();
   await expect(page.locator('.recall-item')).toHaveCount(2);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
   await expect(page.locator('.recall-item').filter({hasText:'Imported second'})).toHaveCount(0);
-  const incompleteImport=page.locator('.recall-item').filter({hasText:'Includes an incomplete assistant response'});await expect(incompleteImport).toHaveCount(1);await expect(incompleteImport).toContainText('Imported \u202efirst');
+  const incompleteImport=page.locator('.recall-item').filter({hasText:'Includes an incomplete assistant response'});await expect(incompleteImport).toHaveCount(1);await expect(incompleteImport).toContainText('Imported ⟦U+202E⟧first');
   const filter=page.getByLabel('Memory source filter');await filter.selectOption('marked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(incompleteImport).toBeVisible();
   await filter.selectOption('unmarked');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
   await page.getByLabel('Search saved memories').fill('Imported');await expect(page.getByText('No matching memories.')).toBeVisible();
