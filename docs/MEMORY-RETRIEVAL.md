@@ -78,3 +78,5 @@ A vault connection closes when IndexedDB signals a database version change. An u
 Conversation imports assign new IDs and use an atomic add transaction. Browser regression coverage checks that an ID collision with another account’s stored conversation aborts the batch without overwriting it or leaving earlier imported records. Browser account IDs organize local data but are not an encryption or same-origin isolation boundary.
 
 An active memory edit remains accessible when search, filters or pagination hide the original record. Saving still uses the original record snapshot and rejects conflicting changes; the draft remains unsaved until explicitly submitted. Locking or leaving with unsaved edits asks for confirmation.
+
+Memory list, comparison and indexing-selection review render directional formatting controls as code-point markers without changing stored data. Editing retains original characters. Adding a memory with such controls to chat requires confirmation and retains the original characters in the draft; other deceptive content remains possible.

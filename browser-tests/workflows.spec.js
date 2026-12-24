@@ -914,3 +914,14 @@ test('legacy MCP connection names show directional controls in administration',a
   const confirmation=page.waitForEvent('dialog'),click=card.getByRole('button',{name:'Delete MCP connection Legacy⟦U+202E⟧MCP'}).click();
   const dialog=await confirmation;expect(dialog.message()).toContain('Legacy⟦U+202E⟧MCP');await dialog.dismiss();await click;await expect(card).toBeVisible();
 });
+
+
+test('memory review reveals directional controls and confirms adding original text',async({page})=>{
+  await login(page,'browseradmin');await page.getByRole('button',{name:'Encrypted memories'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('directional test passphrase');await page.getByLabel('Confirm passphrase for new vault').fill('directional test passphrase');await page.getByRole('button',{name:'Create vault'}).click();
+  const original='note before\u202eafter';await page.getByLabel('New memory').fill(original);await page.getByRole('button',{name:'Save memory'}).click();
+  const item=page.locator('.recall-item').filter({hasText:'note before⟦U+202E⟧after'});await expect(item).toBeVisible();await expect(item.getByRole('checkbox',{name:'Compare note before⟦U+202E⟧after'})).toBeVisible();
+  await item.getByRole('checkbox',{name:'Compare note before⟦U+202E⟧after'}).check();await page.getByText('Compare memories (1/4)').click();await expect(page.locator('.memory-comparison-grid')).toContainText('note before⟦U+202E⟧after');await item.getByRole('checkbox',{name:'Include note before⟦U+202E⟧after in semantic index'}).check();await page.getByText('Review indexing selection').click();await expect(page.locator('.selection-review')).toContainText('note before⟦U+202E⟧after');
+  page.once('dialog',dialog=>dialog.dismiss());await item.getByRole('button',{name:'Add to draft'}).click();await expect(item).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await item.getByRole('button',{name:'Add to draft'}).click();await expect(page.getByLabel('Message',{exact:true})).toHaveValue(`Saved memory:\n${original}`);
+});
