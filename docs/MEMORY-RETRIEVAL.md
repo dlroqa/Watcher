@@ -80,3 +80,5 @@ Conversation imports assign new IDs and use an atomic add transaction. Browser r
 An active memory edit remains accessible when search, filters or pagination hide the original record. Saving still uses the original record snapshot and rejects conflicting changes; the draft remains unsaved until explicitly submitted. Locking or leaving with unsaved edits asks for confirmation.
 
 Memory list, comparison and indexing-selection review render directional formatting controls as code-point markers without changing stored data. Editing retains original characters. Adding a memory with such controls to chat requires confirmation and retains the original characters in the draft; other deceptive content remains possible.
+
+Starting a new semantic search discards the previous query vector and displayed ranking, even when repeating the same query. If the new search fails or is stopped, the document index remains available for retry unless it is independently invalidated; keyword results may be shown instead.

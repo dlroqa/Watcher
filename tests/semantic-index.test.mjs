@@ -153,3 +153,10 @@ test('clearing search state cancels an in-flight query and discards late vectors
     assert.equal((await index.search('after'))[0].id,'note');
   }finally{release();index.dispose();}
 });
+
+
+test('failed repeated search clears the previous reranking vector without discarding the index',async()=>{
+  let fail=false;const adapter={model:'fixture',dimensions:2,embed:async(_text,{purpose})=>{if(purpose==='query'&&fail)throw new Error('fixture unavailable');return [1,0];}};
+  const index=await buildSemanticIndex({scope:'a',adapter,documents:[{id:'note',text:'fixture'}]});
+  try{await index.search('query');assert.equal(index.rerank(['note']).length,1);fail=true;await assert.rejects(index.search('query'),/fixture unavailable/);assert.throws(()=>index.rerank(['note']),/No semantic search/);assert.equal(index.size,1);fail=false;assert.equal((await index.search('query')).length,1);}finally{index.dispose();}
+});

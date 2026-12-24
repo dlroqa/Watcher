@@ -42,8 +42,8 @@ export async function buildSemanticIndex({scope,documents,adapter,signal}={}){
       if(typeof foldMarks!=='boolean')throw new Error('Invalid mark folding option');
       if(!['either','both'].includes(matchMode))throw new Error('Invalid match mode');
       if(busy)throw new Error('Semantic search already running');
-      if(!indexed.length)return [];
-      busy=true;
+      if(!indexed.length){lastSearch=null;return [];}
+      lastSearch=null;busy=true;
       const controller=new AbortController(),cancel=()=>controller.abort();activeSearch=controller;
       searchSignal?.addEventListener('abort',cancel,{once:true});
       try{

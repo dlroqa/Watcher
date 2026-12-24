@@ -928,3 +928,15 @@ test('memory review reveals directional controls and confirms adding original te
   page.once('dialog',dialog=>dialog.dismiss());await item.getByRole('button',{name:'Add to draft'}).click();await expect(item).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await item.getByRole('button',{name:'Add to draft'}).click();await expect(page.getByLabel('Message',{exact:true})).toHaveValue(`Saved memory:\n${original}`);
 });
+
+
+test('failed repeated semantic search clears previous results but keeps the index',async({page})=>{
+  await login(page,'browseruser');await page.getByRole('button',{name:'Encrypted memories'}).click();await page.getByLabel('Vault passphrase',{exact:true}).fill('semantic retry passphrase');await page.getByLabel('Confirm passphrase for new vault').fill('semantic retry passphrase');await page.getByRole('button',{name:'Create vault'}).click();
+  await page.getByLabel('New memory').fill('orchard note');await page.getByRole('button',{name:'Save memory'}).click();await page.getByRole('button',{name:'Select all for indexing'}).click();
+  await page.route('**/api/memory/embedding-models',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({models:[{id:'fixture',provider:'Fixture',model_id:'test',epoch:1}]})}));
+  let calls=0;await page.route('**/api/memory/embeddings',route=>{calls++;return route.fulfill(calls===3?{status:502,contentType:'application/json',body:JSON.stringify({error:'Fixture embedding failure'})}:{status:200,contentType:'application/json',body:JSON.stringify({epoch:1,embedding:[1,0]})});});
+  await page.route('**/api/usage',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({used:0,limit:100})}));await page.getByRole('button',{name:'Load local embedding models'}).click();page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Build temporary index'}).click();await expect(page.getByText('Temporary semantic index ready.')).toBeVisible();
+  await page.getByLabel('Search saved memories').fill('unrelated');await page.getByRole('button',{name:'Search with semantic index'}).click();await expect(page.locator('.recall-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Search with semantic index'}).click();await expect(page.getByRole('alert')).toContainText('Fixture embedding failure');await expect(page.locator('.recall-item')).toHaveCount(0);await expect(page.getByText('Index ready',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Search with semantic index'}).click();await expect(page.locator('.recall-item')).toHaveCount(1);expect(calls).toBe(4);
+});
