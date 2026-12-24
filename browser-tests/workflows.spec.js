@@ -104,7 +104,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'Save memory'}).click();
   await expect(page.getByText('A different garden note')).toBeVisible();
   const garden=page.locator('.recall-item').filter({hasText:'A different garden note'});
-  await garden.getByRole('button',{name:'Edit memory'}).click();await garden.getByLabel('Edit memory text').fill('A different garden note edited');await garden.getByRole('button',{name:'Save changes'}).click();
+  await garden.getByRole('button',{name:'Edit memory'}).click();await garden.getByLabel('Edit memory text').fill('A different garden note edited');await page.getByLabel('Search saved memories').fill('not-present');const hiddenEdit=page.getByRole('region',{name:'Memory edit outside current results'});await expect(hiddenEdit.getByLabel('Edit memory text')).toHaveValue('A different garden note edited');await hiddenEdit.getByRole('button',{name:'Save changes'}).click();await expect(hiddenEdit).toHaveCount(0);await page.getByLabel('Search saved memories').clear();
   await expect(page.getByText('Memory updated on this device.')).toBeVisible();await expect(garden.getByText(/Saved on device: .*Edited on device:/)).toBeVisible();
   await page.getByLabel('New memory').fill('A note to remove');await page.getByRole('button',{name:'Save memory'}).click();
   const removable=page.locator('.recall-item').filter({hasText:'A note to remove'});await expect(removable).toBeVisible();

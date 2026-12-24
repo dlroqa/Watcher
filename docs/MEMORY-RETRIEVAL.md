@@ -76,3 +76,5 @@ Browser-local conversation storage reports a blocked database open instead of wa
 A vault connection closes when IndexedDB signals a database version change. An unlocked instance also drops its key and signals its registered change listeners, so the screen requires a refresh rather than using a closed connection. A newer database version still requires compatible Watcher code; this does not migrate the vault.
 
 Conversation imports assign new IDs and use an atomic add transaction. Browser regression coverage checks that an ID collision with another account’s stored conversation aborts the batch without overwriting it or leaving earlier imported records. Browser account IDs organize local data but are not an encryption or same-origin isolation boundary.
+
+An active memory edit remains accessible when search, filters or pagination hide the original record. Saving still uses the original record snapshot and rejects conflicting changes; the draft remains unsaved until explicitly submitted. Locking or leaving with unsaved edits asks for confirmation.
