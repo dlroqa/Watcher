@@ -50,6 +50,20 @@ test('cloud discovery discards results when provider access changes',async()=>{
 });
 
 
+test('failed discovery reports revoked provider access instead of a retryable provider error',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  let start,release;const started=new Promise(resolve=>{start=resolve;}),gate=new Promise(resolve=>{release=resolve;});
+  const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>{start();await gate;throw new Error('private provider failure');}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    const created=await app.inject({method:'POST',url:'/api/admin/providers',headers,payload:{name:'Cloud',endpoint:'https://example.com/v1/chat/completions'}}),id=created.json().provider.id;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:true}});
+    const pending=app.inject({method:'POST',url:`/api/admin/providers/${id}/discover`,headers});await started;
+    await app.inject({method:'PATCH',url:`/api/admin/providers/${id}`,headers,payload:{enabled:false}});release();
+    const response=await pending;assert.equal(response.statusCode,403);assert.match(response.json().error,/access changed/);assert.doesNotMatch(response.body,/private provider failure/);
+  }finally{release();await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
+});
+
 test('malformed provider model lists return a sanitized error code',async()=>{
   const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
   const db=openDatabase(':memory:'),app=buildApp(db,{providerModels:async()=>parseModelList('{"private-key":')});

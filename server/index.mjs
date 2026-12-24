@@ -819,7 +819,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       const page=provider.is_local?await localProvider.discover({signal:controller.signal}):await inferenceProvider.discover({endpoint:provider.endpoint,credential,authMode:provider.auth_mode,discoveryPath:provider.discovery_path,signal:controller.signal,...(body.after!==undefined?{after:body.after}:{})});
       if(controller.signal.aborted||!stillAuthorized())return reply.code(403).send({error:'Administrator or provider access changed'});
       return {...page,configEpoch:provider.epoch};
-    }catch(error){return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
+    }catch(error){let authorized=false;try{authorized=stillAuthorized();}catch{}if(!authorized)return reply.code(403).send({error:'Administrator or provider access changed'});return reply.code(502).send({error:'Model discovery failed; add models manually',code:providerErrorCode(error)});}
     finally{clearTimeout(deadline);clearInterval(watch);detach();controller.abort();(provider.is_local?releaseLocalLease:releaseProviderAdminLease)(db,lease);}
   });
   app.post('/api/admin/providers/:id/models',{preHandler:admin},async(request,reply)=>{
