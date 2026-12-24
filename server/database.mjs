@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,openSync,closeSync} from 'node:fs';
 import {dirname} from 'node:path';
-export const CURRENT_SCHEMA_VERSION=37;
+export const CURRENT_SCHEMA_VERSION=38;
 export function assertSupportedSchema(db,{allowEmpty=false}={}){
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
   if(!exists){if(allowEmpty)return;throw new Error('Database schema version is missing');}
@@ -152,6 +152,7 @@ export function openDatabase(path) {
     INSERT INTO model_security_epochs(model_id,epoch) SELECT id,1 FROM models WHERE provider_id=OLD.provider_id ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
   END;
   CREATE TABLE IF NOT EXISTS model_checks(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,config_hash TEXT NOT NULL,checked_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS model_check_runs(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,run_id TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS model_revisions(model_id TEXT PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,revision TEXT NOT NULL CHECK(length(revision) BETWEEN 1 AND 128));
   CREATE TRIGGER IF NOT EXISTS model_revision_insert AFTER INSERT ON model_revisions BEGIN
     INSERT INTO model_security_epochs VALUES(NEW.model_id,1) ON CONFLICT(model_id) DO UPDATE SET epoch=epoch+1;
@@ -328,6 +329,7 @@ export function openDatabase(path) {
   INSERT OR IGNORE INTO schema_migrations VALUES(35);
   INSERT OR IGNORE INTO schema_migrations VALUES(36);
   INSERT OR IGNORE INTO schema_migrations VALUES(37);
+  INSERT OR IGNORE INTO schema_migrations VALUES(38);
   COMMIT;`);
   return db;
   }catch(error){try{db.exec('ROLLBACK');}catch{}db.close();throw error;}

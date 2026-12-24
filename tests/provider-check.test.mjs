@@ -224,3 +224,17 @@ test('a dispatched model check clears previous evidence, but quota rejection pre
     assert.equal((await app.inject(request)).statusCode,429);assert.deepEqual((await list()).verified,['streaming_chat']);assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,3);
   }finally{release();await app.close();}
 });
+
+
+test('only the newest started model check can record evidence across instances',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'watcher-check-order-')),path=join(dir,'db.sqlite'),db=openDatabase(path),other=openDatabase(path);let started,release,failNewer=true;
+  const ready=new Promise(resolve=>{started=resolve;}),gate=new Promise(resolve=>{release=resolve;}),good=()=>Readable.from(['data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: [DONE]\n\n']);
+  const first=buildApp(db,{providerStream:async()=>{started();await gate;return good();}}),second=buildApp(other,{providerStream:async()=>{if(failNewer)throw new Error('fixture failure');return good();}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Cloud','https://example.com/v1/chat/completions','');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    const request={method:'POST',url:'/api/admin/providers/provider/models/model/check',headers,payload:{confirm:true}};
+    const older=first.inject(request);await ready;assert.equal((await second.inject(request)).statusCode,502);release();const stale=await older;assert.equal(stale.statusCode,409);assert.match(stale.json().error,/newer model check/);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
+    failNewer=false;assert.equal((await second.inject(request)).statusCode,200);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,1);
+  }finally{release();await first.close();await second.close();rmSync(dir,{recursive:true,force:true});}
+});
