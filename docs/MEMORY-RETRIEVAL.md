@@ -92,3 +92,5 @@ The source filter can also show only memories marked as plaintext imports or hid
 New memory saves use an atomic insert rather than an upsert. If a generated ID collides with an existing record, the save fails without overwriting it and the unsaved draft remains available. Conditional edits continue to use their separate snapshot check.
 
 Conversation Recall renders directional formatting controls in titles and excerpts as visible markers during review. Adding an excerpt containing those controls, including in its title, requires confirmation and retains the original characters in the chat draft. Other deceptive content remains possible.
+
+Conversation imports, plaintext memory document imports and encrypted memory backup restores reject malformed UTF-8 before parsing rather than silently replacing invalid bytes. Existing file-size limits and format checks continue to apply.

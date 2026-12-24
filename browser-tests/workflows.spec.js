@@ -419,6 +419,7 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByRole('button',{name:'A browser test question'}).click();
   await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await expect(page.getByText('Selected model: Test provider / test-model (declared revision: chat-v2) · unverified')).toBeVisible();
+  await page.getByLabel('Import conversation file').setInputFiles({name:'invalid-utf8.json',mimeType:'application/json',buffer:Buffer.concat([Buffer.from('{\"format\":\"watcher-conversations\",\"version\":1,\"conversations\":[{\"title\":\"'),Buffer.from([0xff]),Buffer.from('\",\"updated\":1,\"messages\":[]}]}')])});await expect(page.getByRole('alert')).toContainText('not valid UTF-8');await expect(page.getByText('Hello from Watcher')).toBeVisible();
   await page.getByLabel('Import conversation file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{bad')});
   await expect(page.getByRole('alert')).toContainText('Import failed');
   page.once('dialog',dialog=>dialog.dismiss());
@@ -881,6 +882,7 @@ test('reviewed plaintext documents import as new encrypted memories',async({page
   await page.getByLabel('New memory').fill('Existing memory');await page.getByRole('button',{name:'Save memory'}).click();await expect(page.getByText('Existing memory',{exact:true})).toBeVisible();
   const data={format:'watcher-memory-documents',version:1,documents:[{id:'old-one',text:'Imported \u202efirst',sourceIncomplete:true},{id:'old-two',text:'Imported second'}]};
   const documentInput=page.getByLabel('Plaintext memory document file');await expect(documentInput).toBeEnabled();
+  await documentInput.setInputFiles({name:'invalid-utf8.json',mimeType:'application/json',buffer:Buffer.concat([Buffer.from('{\"format\":\"watcher-memory-documents\",\"version\":1,\"documents\":[{\"id\":\"a\",\"text\":\"'),Buffer.from([0xff]),Buffer.from('\"}]}')])});await expect(page.getByRole('alert')).toContainText('not valid UTF-8');await expect(page.locator('.recall-item')).toHaveCount(1);await expect(page.getByRole('heading',{name:/Review .* documents/})).toHaveCount(0);
   await documentInput.setInputFiles({name:'memories.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
   await expect(page.getByRole('heading',{name:'Review 2 documents'})).toBeVisible();await expect(page.getByText('Imported ⟦U+202E⟧first')).toBeVisible();
   await expect(page.locator('.recall-item')).toHaveCount(1);
