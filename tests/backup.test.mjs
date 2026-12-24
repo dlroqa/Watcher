@@ -24,6 +24,7 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run('ticket','user','session','mcp','context',9999999999999);
     db.prepare('INSERT INTO mcp_approvals VALUES(?,?,?,?,?,?)').run('orphan-ticket','user','missing-session','mcp','context',9999999999999);
     db.prepare('INSERT INTO invitations VALUES(?,?,?,?,NULL)').run('invite','token','admin',9999999999999);
+    db.prepare('INSERT INTO cloud_chat_leases VALUES(?,?)').run('active-cloud-chat',9999999999999);
     backupDatabase(source,snapshot);
     assert.equal(statSync(snapshot).mode&0o777,0o600);
     assert.throws(()=>backupDatabase(source,snapshot));
@@ -38,6 +39,7 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
       assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=? AND user_id=?').get('mcp','user').n,1);
       assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM sessions').get().n,1);
       assert.equal(restoredDb.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,2);
+      assert.equal(restoredDb.prepare('SELECT expires_at FROM cloud_chat_leases WHERE id=?').get('active-cloud-chat').expires_at,9999999999999);
     } finally {restoredDb.close();}
     const safe=join(dir,'safe.sqlite');
     const command=spawnSync(process.execPath,['server/backup.mjs','restore',snapshot,safe,'--invalidate-access'],{encoding:'utf8'});
@@ -46,6 +48,7 @@ test('backup captures committed WAL data and restore refuses to overwrite',()=>{
     try{
       assert.equal(safeDb.prepare('SELECT count(*) AS n FROM sessions').get().n,0);
       assert.equal(safeDb.prepare('SELECT count(*) AS n FROM mcp_approvals').get().n,0);
+      assert.equal(safeDb.prepare('SELECT expires_at FROM cloud_chat_leases WHERE id=?').get('active-cloud-chat').expires_at,9999999999999);
       assert.equal(safeDb.prepare('SELECT expires_at FROM invitations WHERE id=?').get('invite').expires_at,0);
       assert.equal(safeDb.prepare('SELECT count(*) AS n FROM mcp_grants').get().n,1);
     }finally{safeDb.close();}
