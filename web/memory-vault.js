@@ -27,9 +27,9 @@ function writeMemory(db,account,id,encrypted,stamp,expected=null){return new Pro
 // Add a prepared batch only if the key and capacity remain valid. Existing
 // records are never overwritten, including when a generated ID collides.
 function writeNewMemories(db,account,records,stamp){return new Promise((resolve,reject)=>{
-  let count=0,total=records.reduce((sum,record)=>sum+record.ciphertext.byteLength,0),reason='Memory import failed';
+  let count=0,total=records.reduce((sum,record)=>sum+record.ciphertext.byteLength,0),reason='Memory save failed';
   const ids=new Set(records.map(record=>record.id)),tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
-  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(ids.has(c.value.id)){reason='Memory ID already exists; nothing was imported.';tx.abort();return;}count++;total+=c.value.ciphertext?.byteLength||0;c.continue();return;}if(count+records.length>MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; nothing was imported.';tx.abort();return;}for(const record of records)store.add({account,...record});};};
+  vault.onsuccess=()=>{if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}const cursor=store.openCursor(range);cursor.onsuccess=()=>{const c=cursor.result;if(c){if(ids.has(c.value.id)){reason='Memory ID already exists; no memories were saved.';tx.abort();return;}count++;total+=c.value.ciphertext?.byteLength||0;c.continue();return;}if(count+records.length>MAX_BACKUP_RECORDS||total>MAX_VAULT_CIPHERTEXT){reason='Vault is full; no memories were saved.';tx.abort();return;}for(const record of records)store.add({account,...record});};};
   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
 });}
 function base64(bytes){const array=new Uint8Array(bytes);let binary='';for(let i=0;i<array.length;i++)binary+=String.fromCharCode(array[i]);return btoa(binary);}
@@ -133,7 +133,7 @@ class MemoryVault{
       if(typeof text!=='string'||encoder.encode(text).length>MAX_RECORD)throw new Error('Memory exceeds storage limit');
       const encrypted=await encrypt(key,this.#account,id,encoder.encode(text));
       if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');
-      total+=encrypted.ciphertext.byteLength;if(total>MAX_VAULT_CIPHERTEXT)throw new Error('Vault is full; nothing was imported.');records.push({id,...encrypted});
+      total+=encrypted.ciphertext.byteLength;if(total>MAX_VAULT_CIPHERTEXT)throw new Error('Vault is full; no memories were saved.');records.push({id,...encrypted});
     }
     if(this.#unlocked()!==key||this.#stamp!==stamp)throw new Error('Vault key changed; unlock again.');
     await writeNewMemories(this.#db,this.#account,records,stamp);this.#notify();

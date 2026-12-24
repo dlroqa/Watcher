@@ -103,6 +103,8 @@ test('chat streams, persists locally, exports and stays separated by account',as
   await page.getByLabel('New memory').evaluate(input=>{input.form.requestSubmit();input.form.requestSubmit();});
   await expect(page.getByText('A private saved fact')).toBeVisible();
   await expect(page.locator('.recall-item').filter({hasText:'A private saved fact'})).toHaveCount(1);
+  await page.evaluate(async()=>{const account=(await (await fetch('/api/auth/me')).json()).user.id;const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-memory-vault');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});const keys=await new Promise((resolve,reject)=>{const request=db.transaction('records').objectStore('records').getAllKeys();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});db.close();const key=keys.find(key=>key[0]===account);if(!key)throw new Error('Memory fixture missing');Object.defineProperty(crypto,'randomUUID',{configurable:true,value:()=>key[1]});});
+  await page.getByLabel('New memory').fill('Collision draft');await page.getByRole('button',{name:'Save memory'}).click();await expect(page.getByRole('alert')).toContainText('Memory ID already exists');await expect(page.getByLabel('New memory')).toHaveValue('Collision draft');await expect(page.getByText('A private saved fact',{exact:true})).toBeVisible();await page.evaluate(()=>delete crypto.randomUUID);await page.getByLabel('New memory').clear();
   await page.getByRole('checkbox',{name:'Include A private saved fact in semantic index'}).check();
   await page.getByLabel('New memory').fill('A different garden note');
   await page.getByRole('button',{name:'Save memory'}).click();

@@ -88,3 +88,5 @@ New plaintext document imports retain an encrypted source warning through subseq
 Deterministic tests exercise the actual plaintext import parser against malformed and oversized files, duplicate identifiers, unsupported fields and boundary-sized records. The browser workflow separately checks explicit selection, confirmation and encrypted import.
 
 The source filter can also show only memories marked as plaintext imports or hide those marked records. Like the incomplete-source filter, it applies locally to browsing, keyword search and semantic reranking without another embedding request. It does not change indexing selections. Older imports may lack the marker, and unmarked text is not necessarily locally authored or trustworthy.
+
+New memory saves use an atomic insert rather than an upsert. If a generated ID collides with an existing record, the save fails without overwriting it and the unsaved draft remains available. Conditional edits continue to use their separate snapshot check.
