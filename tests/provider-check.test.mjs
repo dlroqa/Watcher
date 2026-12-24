@@ -210,3 +210,17 @@ test('model lists use one database snapshot when capabilities change concurrentl
     }
   }finally{db.prepare=originalPrepare;await app.close();other.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('a dispatched model check clears previous evidence, but quota rejection preserves it',async()=>{
+  let fail=false,start,release;const started=new Promise(resolve=>{start=resolve;}),gate=new Promise(resolve=>{release=resolve;}),db=openDatabase(':memory:'),app=buildApp(db,{providerStream:async()=>{if(fail){start();await gate;throw new Error('private upstream failure');}return Readable.from(['data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: [DONE]\n\n']);}});
+  try{
+    const admin=await createUser(db,'admin','admin-password-long','admin'),headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'};
+    db.prepare('INSERT INTO providers VALUES(?,?,?,?,1)').run('provider','Cloud','https://example.com/v1/chat/completions','');db.prepare('INSERT INTO models VALUES(?,?,?,1)').run('model','provider','fixture');
+    const request={method:'POST',url:'/api/admin/providers/provider/models/model/check',headers,payload:{confirm:true}},list=async()=>(await app.inject({method:'GET',url:'/api/admin/providers/provider/models',headers})).json().models[0].capabilities;
+    assert.equal((await app.inject(request)).statusCode,200);assert.deepEqual((await list()).verified,['streaming_chat']);fail=true;
+    const pending=app.inject(request);await started;assert.deepEqual((await list()).verified,[]);release();const failed=await pending;assert.equal(failed.statusCode,502);assert.doesNotMatch(failed.body,/private upstream failure/);assert.deepEqual((await list()).verified,[]);assert.equal(db.prepare('SELECT count(*) AS n FROM model_checks').get().n,0);
+    fail=false;assert.equal((await app.inject(request)).statusCode,200);assert.deepEqual((await list()).verified,['streaming_chat']);db.prepare('INSERT INTO user_quotas(user_id,daily_request_limit) VALUES(?,3)').run(admin.id);
+    assert.equal((await app.inject(request)).statusCode,429);assert.deepEqual((await list()).verified,['streaming_chat']);assert.equal(db.prepare('SELECT requests FROM usage_daily WHERE user_id=?').get(admin.id).requests,3);
+  }finally{release();await app.close();}
+});
