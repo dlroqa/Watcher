@@ -65,3 +65,5 @@ Administration displays directional formatting controls in existing MCP connecti
 The manual MCP screen checks cancellation again after discovery, approval, and tool responses arrive. A late approval does not trigger a tool call after Stop; a late tool result is discarded. If a call was sent, cancellation cannot establish or undo its remote outcome.
 
 Users can refresh their available MCP connections without leaving the screen. A successful refresh clears discovered tools, selected tool, arguments and results so the user discovers and reviews again; Watcher asks before discarding edited arguments or a result. A failed or stopped refresh leaves the existing view in place. Server-side grants and explicit per-call approval remain authoritative.
+
+The manual MCP screen can filter a connection’s discovered tool names locally. Filtering does not change the selected tool, server grants or the requirement to review and approve each call. Rediscovery or connection refresh clears the filter and requires a fresh review.

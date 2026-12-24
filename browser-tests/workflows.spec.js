@@ -599,6 +599,7 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Discover tools'}).click();const discoveryFixture=await (await initialDiscovery).json();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
+  const toolFilter=page.getByLabel(`Filter tools for ${connectionName}`);await toolFilter.fill('missing');await expect(page.getByRole('button',{name:'Select fixture_tool'})).toHaveCount(0);await expect(page.getByText('Input schema',{exact:true})).toBeVisible();await toolFilter.clear();
   await page.getByLabel('Tool arguments').fill('{"draft":true}');
   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Refresh connections'}).click();await expect(page.getByLabel('Tool arguments')).toHaveValue('{"draft":true}');
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Refresh connections'}).click();await expect(page.getByText('Connections refreshed. Discover tools again.')).toBeVisible();await expect(page.getByLabel('Tool arguments')).toHaveCount(0);
