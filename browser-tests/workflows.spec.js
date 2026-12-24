@@ -598,6 +598,11 @@ test('administrator creates an account through the interface',async({page},testI
   await page.getByRole('button',{name:'Discover tools'}).click();
   await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('Input schema',{exact:true})).toBeVisible();
+  await page.getByLabel('Tool arguments').fill('{"draft":true}');
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Refresh connections'}).click();await expect(page.getByLabel('Tool arguments')).toHaveValue('{"draft":true}');
+  page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Refresh connections'}).click();await expect(page.getByText('Connections refreshed. Discover tools again.')).toBeVisible();await expect(page.getByLabel('Tool arguments')).toHaveCount(0);
+  const noConnections=route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({connections:[]})});await page.route('**/api/mcp-connections',noConnections);await page.getByRole('button',{name:'Refresh connections'}).click();await expect(page.getByText('No connections are available to your account.')).toBeVisible();await page.unroute('**/api/mcp-connections',noConnections);
+  await page.getByRole('button',{name:'Refresh connections'}).click();await page.getByRole('button',{name:'Discover tools'}).click();await page.getByRole('button',{name:'Select fixture_tool'}).click();
   await expect(page.getByText('fixture ⟦U+202E⟧description')).toBeVisible();
   await expect(page.locator('.mcp-result').first()).toContainText('schema ⟦U+2066⟧description');
   await expect(page.getByRole('heading',{name:'Output schema'})).toBeVisible();await expect(page.locator('.mcp-result').nth(1)).toContainText('output ⟦U+202E⟧schema');

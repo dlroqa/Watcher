@@ -63,3 +63,5 @@ The official MCP SDK interoperability fixture also advertises an output schema a
 Administration displays directional formatting controls in existing MCP connection names as visible code-point markers, including access labels and deletion confirmations. The saved name and connection identifiers are unchanged. New connection names reject these controls, but legacy records are retained; markers do not prevent every misleading name.
 
 The manual MCP screen checks cancellation again after discovery, approval, and tool responses arrive. A late approval does not trigger a tool call after Stop; a late tool result is discarded. If a call was sent, cancellation cannot establish or undo its remote outcome.
+
+Users can refresh their available MCP connections without leaving the screen. A successful refresh clears discovered tools, selected tool, arguments and results so the user discovers and reviews again; Watcher asks before discarding edited arguments or a result. A failed or stopped refresh leaves the existing view in place. Server-side grants and explicit per-call approval remain authoritative.
