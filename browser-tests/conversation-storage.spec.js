@@ -45,3 +45,16 @@ test('conversation import rejects collisions without partial writes or cross-acc
   });
   expect(result).toEqual({rejected:true,alice:['Own'],bob:['Other']});
 });
+
+
+test('legacy conversation storage upgrades and lists only the requested account',async({page})=>{
+  const source=await readFile(new URL('../web/storage.js',import.meta.url),'utf8');await page.route('**/conversation-migration-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const legacy=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local',1);request.onupgradeneeded=()=>request.result.createObjectStore('conversations',{keyPath:'id'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    await new Promise((resolve,reject)=>{const tx=legacy.transaction('conversations','readwrite'),store=tx.objectStore('conversations');store.add({id:'a1',userId:'alice',title:'Older',updated:1,messages:[{role:'user',content:'private alice'}]});store.add({id:'a2',userId:'alice',title:'Newer',updated:2,messages:[]});store.add({id:'b1',userId:'bob',title:'Bob',updated:3,messages:[{role:'user',content:'private bob'}]});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});legacy.close();
+    const {listChats}=await import('/conversation-migration-test.js'),alice=await listChats('alice'),bob=await listChats('bob');const invalid=await listChats('').then(()=>false,()=>true);
+    const upgraded=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});const version=upgraded.version,indexed=upgraded.transaction('conversations').objectStore('conversations').indexNames.contains('byUserId');upgraded.close();
+    return {version,indexed,alice:alice.map(chat=>chat.title),aliceText:alice[1].messages[0].content,bob:bob.map(chat=>chat.title),invalid};
+  });
+  expect(result).toEqual({version:2,indexed:true,alice:['Newer','Older'],aliceText:'private alice',bob:['Bob'],invalid:true});
+});
