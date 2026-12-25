@@ -68,7 +68,8 @@ test('a real blocked legacy upgrade aborts safely and succeeds on retry',async({
     const blocked=await listChats('alice').then(()=>false,error=>/blocked/.test(error.message));legacy.close();
     // This open is queued after the abandoned upgrade and observes its rollback.
     const afterAbort=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
-    const versionAfterAbort=afterAbort.version,hadIndex=afterAbort.transaction('conversations').objectStore('conversations').indexNames.contains('byUserId');afterAbort.close();
+    const versionAfterAbort=afterAbort.version,inspection=afterAbort.transaction('conversations'),hadIndex=inspection.objectStore('conversations').indexNames.contains('byUserId');
+    await new Promise((resolve,reject)=>{inspection.oncomplete=resolve;inspection.onabort=()=>reject(inspection.error);});afterAbort.close();
     const chats=await listChats('alice');return {blocked,versionAfterAbort,hadIndex,title:chats[0]?.title,text:chats[0]?.messages[0]?.content};
   });
   expect(result).toEqual({blocked:true,versionAfterAbort:1,hadIndex:false,title:'Retained',text:'preserved'});
