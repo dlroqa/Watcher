@@ -258,7 +258,7 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/connectors',{preHandler:admin},async()=>({connectors:connectors.list().map(connector=>connector.version===2?{...connector,operations:connector.operations.map(operation=>({...operation,fingerprint:connectorOperationFingerprint(connector,operation)}))}:connector)}));
-  app.get('/api/admin/mcp-connections',{preHandler:admin},async()=>({connections:db.prepare('SELECT id,name,endpoint,credential_ciphertext IS NOT NULL AS has_credential FROM mcp_connections ORDER BY name,id').all()}));
+  app.get('/api/admin/mcp-connections',{preHandler:admin},async()=>({connections:db.prepare('SELECT c.id,c.name,c.endpoint,c.credential_ciphertext IS NOT NULL AS has_credential,COALESCE(e.epoch,0) AS config_epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id ORDER BY c.name,c.id').all()}));
   app.post('/api/admin/mcp-connections',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['name','endpoint','credential'].includes(key)))return reply.code(400).send({error:'Invalid connection'});
@@ -283,15 +283,34 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}
   });
+  app.put('/api/admin/mcp-connections/:id/endpoint',{preHandler:admin},async(request,reply)=>{
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||typeof body.endpoint!=='string'||body.acknowledgeAccessReset!==true||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Invalid connection update'});
+    let endpoint;try{endpoint=providerDetails('MCP',body.endpoint).endpoint;}catch(error){return reply.code(400).send({error:error.message});}
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const current=db.prepare('SELECT c.endpoint,COALESCE(e.epoch,0) AS epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id WHERE c.id=?').get(request.params.id);
+      if(!current){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      if(current.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Connection changed; reload administration and review it again'});}
+      if(current.endpoint!==endpoint){
+        db.prepare('UPDATE mcp_connections SET endpoint=?,credential_ciphertext=NULL WHERE id=?').run(endpoint,request.params.id);
+        db.prepare('DELETE FROM mcp_grants WHERE connection_id=?').run(request.params.id);
+        db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.endpoint:${request.params.id}`,Date.now());
+      }
+      db.exec('COMMIT');return {changed:current.endpoint!==endpoint};
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  });
   app.put('/api/admin/mcp-connections/:id/credential',{preHandler:admin},async(request,reply)=>{
     const body=request.body;
-    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!Object.hasOwn(body,'credential')||(body.credential!==null&&(!validHeaderCredential(body.credential))))return reply.code(400).send({error:'Invalid credential'});
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||!Object.hasOwn(body,'credential')||(body.credential!==null&&(!validHeaderCredential(body.credential)))||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Invalid credential'});
     let ciphertext=null;
     if(body.credential!==null){try{ciphertext=encryptCredential(body.credential,`mcp:${request.params.id}`);}catch{return reply.code(503).send({error:'Credential encryption is not configured'});}}
     db.exec('BEGIN IMMEDIATE');
     try{
-      const result=db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run(ciphertext,request.params.id);
-      if(!result.changes){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      const current=db.prepare('SELECT COALESCE(e.epoch,0) AS epoch FROM mcp_connections c LEFT JOIN mcp_connection_epochs e ON e.connection_id=c.id WHERE c.id=?').get(request.params.id);
+      if(!current){db.exec('ROLLBACK');return reply.code(404).send({error:'Connection not found'});}
+      if(current.epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Connection changed; reload administration before updating its credential'});}
+      db.prepare('UPDATE mcp_connections SET credential_ciphertext=? WHERE id=?').run(ciphertext,request.params.id);
       db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`mcp.credential:${request.params.id}`,Date.now());
       db.exec('COMMIT');return reply.code(204).send();
     }catch(error){db.exec('ROLLBACK');throw error;}

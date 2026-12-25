@@ -696,6 +696,13 @@ test('administrator creates an account through the interface',async({page},testI
   await expect(page.getByText('Tool result added to your draft. Review it before sending.')).toBeVisible();
   await page.getByLabel('Message',{exact:true}).clear();
   await page.getByRole('button',{name:'Administration'}).click();
+  const changedConnection=page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${connectionName}`})});
+  await changedConnection.getByText('Account access',{exact:true}).click();await expect(page.getByLabel(`MCP access for browseradmin to ${connectionName}`)).toBeChecked();
+  await changedConnection.getByText('Change MCP URL',{exact:true}).click();await page.getByLabel(`New MCP URL for ${connectionName}`).fill('https://new.example.com/mcp');
+  page.once('dialog',dialog=>dialog.dismiss());await changedConnection.getByRole('button',{name:'Save MCP URL'}).click();await expect(page.getByLabel(`New MCP URL for ${connectionName}`)).toHaveValue('https://new.example.com/mcp');
+  page.once('dialog',dialog=>dialog.accept());await changedConnection.getByRole('button',{name:'Save MCP URL'}).click();await expect(changedConnection.getByText('MCP URL saved. Review the credential and account access.')).toBeVisible();
+  await changedConnection.getByText('Account access',{exact:true}).click();await expect(page.getByLabel(`MCP access for browseradmin to ${connectionName}`)).not.toBeChecked();
+  const afterUrlChange=await page.evaluate(async name=>(await (await fetch('/api/admin/mcp-connections')).json()).connections.find(item=>item.name===name),connectionName);expect(afterUrlChange.endpoint).toBe('https://new.example.com/mcp');expect(afterUrlChange.has_credential).toBe(0);
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:`Delete MCP connection ${connectionName}`}).click();
   await expect(page.getByText('MCP connection deleted.')).toBeVisible();

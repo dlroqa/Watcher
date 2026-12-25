@@ -102,7 +102,7 @@ test('revoking a session or suspending an account stops an active chat stream',a
 });
 
 test('revoking MCP access stops an active remote tool call', {timeout:30000}, async()=>{
-  for(const mode of ['session','grant','credential']){
+  for(const mode of ['session','grant','credential','endpoint']){
     const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
     const db=openDatabase(':memory:');let onStarted,onAborted,onClosed;
     const started=new Promise(resolve=>{onStarted=resolve;}),aborted=new Promise(resolve=>{onAborted=resolve;});
@@ -131,7 +131,7 @@ test('revoking MCP access stops an active remote tool call', {timeout:30000}, as
       const req=request({host:'127.0.0.1',port:app.server.address().port,path:'/api/mcp-connections/mcp/call',method:'POST',headers:{cookie:`watcher_session=${session}`,'content-type':'application/json','x-watcher-request':'1','content-length':Buffer.byteLength(body)}},response=>response.resume());
       req.on('error',()=>{});req.end(body);await started;
       const headers={cookie:`watcher_session=${adminSession}`,'x-watcher-request':'1'};
-      const action=mode==='session'?{method:'POST',url:'/api/auth/logout-all',headers:{cookie:`watcher_session=${otherSession}`,'x-watcher-request':'1'}}:mode==='grant'?{method:'PUT',url:`/api/admin/mcp-connections/mcp/grants/${user.id}`,headers,payload:{granted:false}}:{method:'PUT',url:'/api/admin/mcp-connections/mcp/credential',headers,payload:{credential:'changed'}};
+      const action=mode==='session'?{method:'POST',url:'/api/auth/logout-all',headers:{cookie:`watcher_session=${otherSession}`,'x-watcher-request':'1'}}:mode==='grant'?{method:'PUT',url:`/api/admin/mcp-connections/mcp/grants/${user.id}`,headers,payload:{granted:false}}:mode==='credential'?{method:'PUT',url:'/api/admin/mcp-connections/mcp/credential',headers,payload:{credential:'changed',expectedEpoch:db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get('mcp').epoch}}:{method:'PUT',url:'/api/admin/mcp-connections/mcp/endpoint',headers,payload:{endpoint:'https://new.example/mcp',expectedEpoch:db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get('mcp').epoch,acknowledgeAccessReset:true}};
       assert.ok([200,204].includes((await app.inject(action)).statusCode));
       await Promise.race([aborted,new Promise((_,reject)=>setTimeout(()=>reject(new Error(`${mode} did not cancel the MCP call`)),4000))]);
       await closed;await new Promise(resolve=>setImmediate(resolve));

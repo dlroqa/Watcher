@@ -89,14 +89,14 @@ test('MCP connection management is admin-only, encrypts credentials and rotates 
     rotateProviderKey(db,oldKey,newKey);
     assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`,newKey),'sensitive-token');
     process.env.WATCHER_SECRET_KEY=newKey;
-    const credentialUrl=`${url}/${id}/credential`;
+    const credentialUrl=`${url}/${id}/credential`,epoch=()=>db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get(id).epoch;
     assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:headers(user.id),payload:{credential:'unauthorized'}})).statusCode,403);
     assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:'bad\nvalue'}})).statusCode,400);
-    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:'new-token'}})).statusCode,204);
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:'new-token',expectedEpoch:epoch()}})).statusCode,204);
     assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`,newKey),'new-token');
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=? AND user_id=?').get(id,user.id).n,1);
     assert.equal((await app.inject({method:'GET',url,headers:adminHeaders})).body.includes('new-token'),false);
-    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:null}})).statusCode,204);
+    assert.equal((await app.inject({method:'PUT',url:credentialUrl,headers:adminHeaders,payload:{credential:null,expectedEpoch:epoch()}})).statusCode,204);
     assert.equal(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,null);
     assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:headers(user.id)})).statusCode,403);
     assert.equal((await app.inject({method:'DELETE',url:`${url}/${id}`,headers:adminHeaders})).statusCode,204);
@@ -224,4 +224,34 @@ test('MCP reviews are bound to session, connection and authorization state',asyn
     assert.equal((await invoke('first',one,review)).statusCode,409);assert.equal(calls,0);
     review=await discover();assert.equal((await invoke('first',one,review)).statusCode,200);assert.equal(calls,1);
   }finally{await app.close();}
+});
+
+test('MCP endpoint changes clear credentials and grants and reject stale credential updates',async()=>{
+  const previous=process.env.WATCHER_SECRET_KEY;process.env.WATCHER_SECRET_KEY=randomBytes(32).toString('hex');
+  const db=openDatabase(':memory:'),app=buildApp(db);try{
+    const admin=await createUser(db,'endpointadmin','admin-password-long','admin'),user=await createUser(db,'endpointuser','user-password-long');
+    const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),adminHeaders=headers(admin.id),userHeaders=headers(user.id),base='/api/admin/mcp-connections';
+    const created=await app.inject({method:'POST',url:base,headers:adminHeaders,payload:{name:'Fixture',endpoint:'https://old.example/mcp',credential:'old-secret'}});assert.equal(created.statusCode,201);
+    const id=created.json().connection.id,path=`${base}/${id}`,list=async()=>(await app.inject({method:'GET',url:base,headers:adminHeaders})).json().connections.find(item=>item.id===id);
+    db.prepare('INSERT INTO mcp_grants(connection_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(id,user.id,admin.id,Date.now());
+    db.prepare('INSERT INTO mcp_tool_restrictions(connection_id) VALUES(?)').run(id);
+    db.prepare('INSERT INTO mcp_user_tool_restrictions(connection_id,user_id) VALUES(?,?)').run(id,user.id);
+    db.prepare('INSERT INTO mcp_approvals(token_hash,user_id,session_hash,connection_id,context_hash,expires_at) VALUES(?,?,?,?,?,?)').run('fixture-ticket',user.id,'fixture-session',id,'fixture-context',Date.now()+60000);
+    const initial=await list();assert.ok(Number.isSafeInteger(initial.config_epoch));assert.equal(initial.has_credential,1);
+    const input={endpoint:'https://new.example/mcp',expectedEpoch:initial.config_epoch,acknowledgeAccessReset:true};
+    assert.equal((await app.inject({method:'PUT',url:`${path}/endpoint`,headers:userHeaders,payload:input})).statusCode,403);
+    for(const endpoint of ['http://example.com/mcp','https://127.0.0.1/mcp','https://example.com/mcp?token=secret'])assert.equal((await app.inject({method:'PUT',url:`${path}/endpoint`,headers:adminHeaders,payload:{...input,endpoint}})).statusCode,400);
+    assert.equal((await app.inject({method:'PUT',url:`${path}/endpoint`,headers:adminHeaders,payload:{...input,acknowledgeAccessReset:false}})).statusCode,400);
+    const updated=await app.inject({method:'PUT',url:`${path}/endpoint`,headers:adminHeaders,payload:input});assert.equal(updated.statusCode,200);assert.deepEqual(updated.json(),{changed:true});
+    const after=await list();assert.equal(after.endpoint,'https://new.example/mcp');assert.equal(after.has_credential,0);assert.ok(after.config_epoch>initial.config_epoch);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_grants WHERE connection_id=?').get(id).n,0);assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_approvals WHERE connection_id=?').get(id).n,0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_tool_restrictions WHERE connection_id=?').get(id).n,1);assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_user_tool_restrictions WHERE connection_id=? AND user_id=?').get(id,user.id).n,1);
+    assert.equal((await app.inject({method:'PUT',url:`${path}/endpoint`,headers:adminHeaders,payload:input})).statusCode,409);
+    assert.equal((await app.inject({method:'PUT',url:`${path}/credential`,headers:adminHeaders,payload:{credential:'stale-secret',expectedEpoch:initial.config_epoch}})).statusCode,409);
+    assert.equal((await list()).has_credential,0);
+    const unchanged=await app.inject({method:'PUT',url:`${path}/endpoint`,headers:adminHeaders,payload:{...input,expectedEpoch:after.config_epoch}});assert.deepEqual(unchanged.json(),{changed:false});
+    assert.equal((await app.inject({method:'PUT',url:`${path}/credential`,headers:adminHeaders,payload:{credential:'new-secret',expectedEpoch:after.config_epoch}})).statusCode,204);
+    assert.equal(decryptCredential(db.prepare('SELECT credential_ciphertext FROM mcp_connections WHERE id=?').get(id).credential_ciphertext,`mcp:${id}`),'new-secret');
+    assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action=?").get(`mcp.endpoint:${id}`).n,1);
+  }finally{await app.close();if(previous===undefined)delete process.env.WATCHER_SECRET_KEY;else process.env.WATCHER_SECRET_KEY=previous;}
 });
