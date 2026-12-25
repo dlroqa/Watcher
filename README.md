@@ -27,7 +27,7 @@ Recent work by area:
 
 - **Inference:** Added discovered-model filtering by registration status and recovery for transient failures on later discovery pages, with access changes still invalidating results; pinned engine checks are available separately in Actions.
 - **MCP:** Added local tool filtering, draft-discard confirmation and retention of previous results across argument edits and failed retries; the read-only Cloudflare check remains an opt-in gate.
-- **Memory and conversations:** Kept unsaved memory edits accessible outside current results and made directional controls visible in memory review; selective imports, local reranking and database-open recovery are also available.
+- **Memory and conversations:** Added a [synthetic negation diagnostic](docs/MEMORY-RETRIEVAL.md): keyword and hybrid each ranked 8/8 labeled sources first but returned suggestions for 4/4 unanswered questions; broader evaluation is needed. Kept unsaved memory edits accessible outside current results and made directional controls visible in memory review; selective imports, local reranking and database-open recovery are also available.
 - **Operations:** Added counts for current model-check evidence and enabled models configured without a provider output-token field. These are configuration snapshots, not live health checks.
 
 <details>
