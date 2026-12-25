@@ -41,9 +41,10 @@ test('per-account MCP policies intersect connection policy, preserve other accou
     assert.equal((await app.inject({method:'POST',url:`${base}/approvals`,headers:a,payload:details(aliceOld[1])})).statusCode,404);
     const unchanged=await app.inject({method:'PUT',url:policy,headers:ah,payload:{restricted:true,names:['blocked','safe'],expectedEpoch:saved.json().epoch}});assert.equal(unchanged.json().epoch,saved.json().epoch);
     const grant=`/api/admin/mcp-connections/connection/grants/${alice.id}`;
-    assert.equal((await app.inject({method:'PUT',url:grant,headers:ah,payload:{granted:false}})).statusCode,200);
+    const grantPayload=granted=>({granted,expectedConnectionEpoch:db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get('connection').epoch,expectedGrantEpoch:db.prepare('SELECT COALESCE((SELECT epoch FROM mcp_grant_epochs WHERE connection_id=? AND user_id=?),0) AS epoch').get('connection',alice.id).epoch});
+    assert.equal((await app.inject({method:'PUT',url:grant,headers:ah,payload:grantPayload(false)})).statusCode,200);
     assert.equal((await app.inject({method:'GET',url:policy,headers:ah})).statusCode,404);
-    assert.equal((await app.inject({method:'PUT',url:grant,headers:ah,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:grant,headers:ah,payload:grantPayload(true)})).statusCode,200);
     const restored=(await app.inject({method:'GET',url:policy,headers:ah})).json();assert.equal(restored.restricted,true);assert.deepEqual(restored.names,['blocked','safe']);assert.deepEqual((await discover(a)).map(t=>t.name),['safe']);
     assert.equal(db.prepare('SELECT count(*) AS n FROM mcp_user_tool_restrictions WHERE user_id=?').get(bob.id).n,0);
   }finally{await app.close();}

@@ -34,7 +34,8 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     const headers=id=>({cookie:`watcher_session=${issueSession(db,id)}`,'x-watcher-request':'1'}),adminHeaders=headers(admin.id),userHeaders=headers(user.id);
     const created=await app.inject({method:'POST',url:'/api/admin/mcp-connections',headers:adminHeaders,payload:{name:'Fixture',endpoint,credential:'fixture-key'}});
     assert.equal(created.statusCode,201);const id=created.json().connection.id,grant=`/api/admin/mcp-connections/${id}/grants/${user.id}`,call=`/api/mcp-connections/${id}/call`;
-    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
+    const grantPayload=granted=>({granted,expectedConnectionEpoch:db.prepare('SELECT epoch FROM mcp_connection_epochs WHERE connection_id=?').get(id).epoch,expectedGrantEpoch:db.prepare('SELECT COALESCE((SELECT epoch FROM mcp_grant_epochs WHERE connection_id=? AND user_id=?),0) AS epoch').get(id,user.id).epoch});
+    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:grantPayload(true)});
     const discover=`/api/mcp-connections/${id}/tools`;
     const review=(await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}})).json().tools[0];
     seen.length=0;closedSessions=0;
@@ -51,13 +52,13 @@ test('MCP calls use the HTTPS transport and stop if access is revoked during dis
     pauseList=true;const waiting=new Promise(resolve=>{notifyList=resolve;});
     await approve();const pending=app.inject({method:'POST',url:call,headers:userHeaders,payload});
     await waiting;
-    assert.equal((await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:false}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:grantPayload(false)})).statusCode,200);
     const firstCleanup=new Promise(resolve=>{notifyClosed=resolve;});
     releaseList();
     assert.equal((await pending).statusCode,404);
     await firstCleanup;
     assert.equal(seen.filter(item=>item.method==='tools/call').length,1);
-    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:{granted:true}});
+    await app.inject({method:'PUT',url:grant,headers:adminHeaders,payload:grantPayload(true)});
     pauseList=false;payload.reviewHash=(await app.inject({method:'POST',url:discover,headers:userHeaders,payload:{}})).json().tools[0].reviewHash;pauseList=true;
     await approve();const waitingAgain=new Promise(resolve=>{notifyList=resolve;});
     const pendingAgain=app.inject({method:'POST',url:call,headers:userHeaders,payload});

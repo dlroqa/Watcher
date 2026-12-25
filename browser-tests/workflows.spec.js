@@ -982,3 +982,13 @@ test('reviewed comparison memories can be deleted together after confirmation',a
   page.once('dialog',dialog=>dialog.dismiss());await remove.click();await expect(page.getByText('First reviewed note',{exact:true}).first()).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await remove.click();await expect(page.getByText('2 memories deleted from this device.')).toBeVisible();await expect(page.getByText('First reviewed note',{exact:true})).toHaveCount(0);await expect(page.getByText('Second reviewed note',{exact:true})).toHaveCount(0);await expect(page.getByText('Keep this note',{exact:true})).toBeVisible();
 });
+
+test('stale MCP access edits cannot regrant a changed connection',async({page})=>{
+  await login(page,'browseradmin');await page.getByRole('button',{name:'Administration'}).click();
+  const name='MCP stale access fixture';await page.getByLabel('MCP connection name').fill(name);await page.getByLabel('MCP server URL').fill('https://old.example.com/mcp');await page.getByRole('button',{name:'Save MCP connection'}).click();
+  const card=page.locator('.mcp-connection').filter({has:page.getByRole('button',{name:`Check MCP connection ${name}`})});await card.getByText('Account access',{exact:true}).click();
+  const access=page.getByLabel(`MCP access for browseruser to ${name}`);await expect(access).toBeEnabled();await expect(access).not.toBeChecked();
+  const status=await page.evaluate(async name=>{const list=await (await fetch('/api/admin/mcp-connections')).json(),connection=list.connections.find(item=>item.name===name);const response=await fetch(`/api/admin/mcp-connections/${connection.id}/endpoint`,{method:'PUT',headers:{'content-type':'application/json','x-watcher-request':'1'},body:JSON.stringify({endpoint:'https://new.example.com/mcp',expectedEpoch:connection.config_epoch,acknowledgeAccessReset:true})});return response.status;},name);expect(status).toBe(200);
+  await access.click();await expect(card.getByRole('alert')).toContainText('Connection or account access changed');await expect(access).toBeDisabled();
+  await card.getByRole('button',{name:'Reload account access'}).click();await expect(card.getByRole('alert')).toContainText('Connection changed. Reload administration');await expect(access).toBeDisabled();
+});
