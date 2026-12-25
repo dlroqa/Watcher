@@ -18,7 +18,9 @@ try{
   console.log(`External MCP discovery succeeded; ${checked.json().tools.length} tool(s) advertised.`);
   const user=await createUser(db,'smokeuser','synthetic-test-password');
   const userHeaders={cookie:`watcher_session=${issueSession(db,user.id)}`,'x-watcher-request':'1'};
-  const grant=await app.inject({method:'PUT',url:`/api/admin/mcp-connections/${id}/grants/${user.id}`,headers,payload:{granted:true}});
+  const access=await app.inject({method:'GET',url:`/api/admin/mcp-connections/${id}/grants`,headers});assert.equal(access.statusCode,200);
+  const snapshot=access.json(),account=snapshot.accounts.find(item=>item.id===user.id);assert.ok(account);
+  const grant=await app.inject({method:'PUT',url:`/api/admin/mcp-connections/${id}/grants/${user.id}`,headers,payload:{granted:true,expectedConnectionEpoch:snapshot.configEpoch,expectedGrantEpoch:account.epoch}});
   assert.equal(grant.statusCode,200);
   const discovery=await app.inject({method:'POST',url:`/api/mcp-connections/${id}/tools`,headers:userHeaders,payload:{}});
   assert.equal(discovery.statusCode,200,`User discovery returned HTTP ${discovery.statusCode}`);

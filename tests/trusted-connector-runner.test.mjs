@@ -12,6 +12,11 @@ import {createUser,issueSession,revokeSession} from '../server/auth.mjs';
 import {buildApp} from '../server/index.mjs';
 import {executeAuthorizedConnector} from '../server/connectors.mjs';
 
+function grantPayload(db,userId,granted,id='fixture'){
+  const expectedEpoch=db.prepare('SELECT COALESCE((SELECT epoch FROM connector_grant_epochs WHERE connector_id=? AND user_id=?),0) AS epoch').get(id,userId).epoch;
+  return {granted,expectedEpoch};
+}
+
 const worker=fileURLToPath(new URL('../integration/fixtures/trusted-connector-worker.mjs',import.meta.url));
 const runner=options=>new TrustedConnectorRunner({workers:new Map([['fixture',worker]]),...options});
 
@@ -96,9 +101,9 @@ test('revocation cancels an active trusted worker and releases its slot', {timeo
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
-    assert.equal((await app.inject({method:'PUT',url,headers,payload:{granted:true}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,true)})).statusCode,200);
     const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{mode:'hang'});await started;
-    assert.equal((await app.inject({method:'PUT',url,headers,payload:{granted:false}})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,false)})).statusCode,200);
     await assert.rejects(pending,/cancelled|denied/);await settled;
     assert.deepEqual(await r.execute('fixture',{value:'slot released'}),{value:'slot released'});
   }finally{await app.close();}
@@ -143,9 +148,9 @@ test('revocation followed by regrant cannot release a stale result',async()=>{
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
-    await app.inject({method:'PUT',url,headers,payload:{granted:true}});
+    await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,true)});
     const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{});await started;
-    await app.inject({method:'PUT',url,headers,payload:{granted:false}});await app.inject({method:'PUT',url,headers,payload:{granted:true}});release();
+    await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,false)});await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,true)});release();
     await assert.rejects(pending,/denied|cancelled/);
   }finally{release();await app.close();}
 });
@@ -159,11 +164,11 @@ test('suspension and restoration invalidate a previously running connector',asyn
     const admin=await createUser(db,'admin','admin-password-long','admin'),user=await createUser(db,'user','user-password-long');
     const userToken=issueSession(db,user.id);
     const headers={cookie:`watcher_session=${issueSession(db,admin.id)}`,'x-watcher-request':'1'},url=`/api/admin/connectors/fixture/grants/${user.id}`;
-    await app.inject({method:'PUT',url,headers,payload:{granted:true}});
+    await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,true)});
     const pending=executeAuthorizedConnector(db,registry,userToken,'fixture',{});await started;
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers,payload:{suspended:true}});
     await app.inject({method:'PATCH',url:`/api/admin/users/${user.id}`,headers,payload:{suspended:false}});
-    await app.inject({method:'PUT',url,headers,payload:{granted:true}});release();
+    await app.inject({method:'PUT',url,headers,payload:grantPayload(db,user.id,true)});release();
     await assert.rejects(pending,/denied|cancelled/);
   }finally{release();await app.close();}
 });

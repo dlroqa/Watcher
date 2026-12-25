@@ -555,32 +555,44 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
   });
   app.get('/api/admin/connectors/:id/grants',{preHandler:admin},async(request,reply)=>{
     if(!connectors.list().some(c=>c.id===request.params.id))return reply.code(404).send({error:'Connector not found'});
-    return {grants:db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id)};
+    db.exec('BEGIN');
+    try{
+      const grants=db.prepare('SELECT u.id,u.username,u.suspended FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? ORDER BY u.username').all(request.params.id);
+      const accounts=db.prepare('SELECT u.id,COALESCE(e.epoch,0) AS epoch FROM users u LEFT JOIN connector_grant_epochs e ON e.user_id=u.id AND e.connector_id=? ORDER BY u.username').all(request.params.id);
+      db.exec('COMMIT');return {grants,accounts};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/connectors/:id/grants/:userId',{preHandler:admin},async(request,reply)=>{
-    if(typeof request.body?.granted!=='boolean'||Object.keys(request.body).length!==1)return reply.code(400).send({error:'Invalid grant'});
+    const body=request.body;
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==2||typeof body.granted!=='boolean'||!Number.isSafeInteger(body.expectedEpoch)||body.expectedEpoch<0)return reply.code(400).send({error:'Invalid grant'});
     const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server');
     if(!connector)return reply.code(404).send({error:'Connector not found'});
-    if(request.body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
+    if(body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
     db.exec('BEGIN IMMEDIATE');
     try {
-      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(request.body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
-      if(request.body.granted)db.prepare('INSERT OR IGNORE INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(connector.id,request.params.userId,request.adminUser.id,Date.now());
+      if(!db.prepare('SELECT id FROM users WHERE id=? AND (?=0 OR suspended=0)').get(request.params.userId,Number(body.granted))){db.exec('ROLLBACK');return reply.code(404).send({error:'Account unavailable'});}
+      const epoch=db.prepare('SELECT COALESCE((SELECT epoch FROM connector_grant_epochs WHERE connector_id=? AND user_id=?),0) AS epoch').get(connector.id,request.params.userId).epoch;
+      if(epoch!==body.expectedEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Connector access changed; reload and review it again'});}
+      if(body.granted){const result=db.prepare('INSERT OR IGNORE INTO connector_grants(connector_id,user_id,granted_by,created_at) VALUES(?,?,?,?)').run(connector.id,request.params.userId,request.adminUser.id,Date.now());if(result.changes)db.prepare('INSERT INTO connector_grant_epochs(connector_id,user_id,epoch) VALUES(?,?,1) ON CONFLICT(connector_id,user_id) DO UPDATE SET epoch=epoch+1').run(connector.id,request.params.userId);}
       else revokeConnectorGrant(db,connector.id,request.params.userId);
-      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`connector.${request.body.granted?'grant':'revoke'}:${connector.id}:${request.params.userId}`,Date.now());
-      db.exec('COMMIT');return {granted:request.body.granted};
+      db.prepare('INSERT INTO audit_logs(actor_id,action,created_at) VALUES(?,?,?)').run(request.adminUser.id,`connector.${body.granted?'grant':'revoke'}:${connector.id}:${request.params.userId}`,Date.now());
+      db.exec('COMMIT');return {granted:body.granted};
     } catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.get('/api/admin/connectors/:id/operations/:operationId/grants',{preHandler:admin},async(request,reply)=>{
     const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server'&&c.version===2);
     if(!connector?.operations?.some(operation=>operation.id===request.params.operationId))return reply.code(404).send({error:'Connector operation not found'});
     const fingerprint=connectorOperationFingerprint(connector,connector.operations.find(operation=>operation.id===request.params.operationId));
-    const rows=db.prepare('SELECT u.id,u.username,u.suspended,b.manifest_hash FROM connector_operation_grants g JOIN users u ON u.id=g.user_id LEFT JOIN connector_operation_bindings b ON b.connector_id=g.connector_id AND b.user_id=g.user_id AND b.operation_id=g.operation_id WHERE g.connector_id=? AND g.operation_id=? ORDER BY u.username').all(connector.id,request.params.operationId);
-    const sanitize=rows=>rows.map(({id,username,suspended})=>({id,username,suspended}));
-    return {fingerprint,grants:sanitize(rows.filter(row=>row.manifest_hash===fingerprint)),staleGrants:sanitize(rows.filter(row=>row.manifest_hash!==fingerprint))};
+    db.exec('BEGIN');
+    try{
+      const rows=db.prepare('SELECT u.id,u.username,u.suspended,b.manifest_hash FROM connector_operation_grants g JOIN users u ON u.id=g.user_id LEFT JOIN connector_operation_bindings b ON b.connector_id=g.connector_id AND b.user_id=g.user_id AND b.operation_id=g.operation_id WHERE g.connector_id=? AND g.operation_id=? ORDER BY u.username').all(connector.id,request.params.operationId);
+      const accounts=db.prepare('SELECT u.id,COALESCE(g.epoch,0) AS grantEpoch,COALESCE(o.epoch,0) AS operationEpoch FROM users u LEFT JOIN connector_grant_epochs g ON g.user_id=u.id AND g.connector_id=? LEFT JOIN connector_operation_epochs o ON o.user_id=u.id AND o.connector_id=? AND o.operation_id=? ORDER BY u.username').all(connector.id,connector.id,request.params.operationId);
+      const sanitize=rows=>rows.map(({id,username,suspended})=>({id,username,suspended}));
+      db.exec('COMMIT');return {fingerprint,accounts,grants:sanitize(rows.filter(row=>row.manifest_hash===fingerprint)),staleGrants:sanitize(rows.filter(row=>row.manifest_hash!==fingerprint))};
+    }catch(error){db.exec('ROLLBACK');throw error;}
   });
   app.put('/api/admin/connectors/:id/operations/:operationId/grants/:userId',{preHandler:admin},async(request,reply)=>{
-    if(!request.body||typeof request.body!=='object'||Array.isArray(request.body)||typeof request.body.granted!=='boolean'||Object.keys(request.body).some(key=>!['granted','expectedFingerprint'].includes(key))||(request.body.granted?(typeof request.body.expectedFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(request.body.expectedFingerprint)):Object.hasOwn(request.body,'expectedFingerprint')))return reply.code(400).send({error:'Invalid grant'});
+    if(!request.body||typeof request.body!=='object'||Array.isArray(request.body)||typeof request.body.granted!=='boolean'||Object.keys(request.body).some(key=>!['granted','expectedFingerprint','expectedGrantEpoch','expectedOperationEpoch'].includes(key))||!Number.isSafeInteger(request.body.expectedGrantEpoch)||request.body.expectedGrantEpoch<0||!Number.isSafeInteger(request.body.expectedOperationEpoch)||request.body.expectedOperationEpoch<0||(request.body.granted?(typeof request.body.expectedFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(request.body.expectedFingerprint)):Object.hasOwn(request.body,'expectedFingerprint')))return reply.code(400).send({error:'Invalid grant'});
     const connector=connectors.list().find(c=>c.id===request.params.id&&c.environment==='server'&&c.version===2);
     if(!connector?.operations?.some(operation=>operation.id===request.params.operationId))return reply.code(404).send({error:'Connector operation not found'});
     if(request.body.granted&&!connector.available)return reply.code(409).send({error:'Connector unavailable'});
@@ -589,6 +601,9 @@ export function buildApp(db=openDatabase(process.env.WATCHER_DB_PATH || './data/
     db.exec('BEGIN IMMEDIATE');
     try{
       if(!db.prepare('SELECT g.user_id FROM connector_grants g JOIN users u ON u.id=g.user_id WHERE g.connector_id=? AND g.user_id=? AND u.suspended=0').get(connector.id,request.params.userId)){db.exec('ROLLBACK');return reply.code(404).send({error:'Account or connector grant unavailable'});}
+      const grantEpoch=db.prepare('SELECT COALESCE((SELECT epoch FROM connector_grant_epochs WHERE connector_id=? AND user_id=?),0) AS epoch').get(connector.id,request.params.userId).epoch;
+      const operationEpoch=db.prepare('SELECT COALESCE((SELECT epoch FROM connector_operation_epochs WHERE connector_id=? AND user_id=? AND operation_id=?),0) AS epoch').get(connector.id,request.params.userId,request.params.operationId).epoch;
+      if(grantEpoch!==request.body.expectedGrantEpoch||operationEpoch!==request.body.expectedOperationEpoch){db.exec('ROLLBACK');return reply.code(409).send({error:'Connector or operation access changed; reload and review it again'});}
       if(request.body.granted){
         db.prepare('INSERT OR IGNORE INTO connector_operation_grants(connector_id,user_id,operation_id,granted_by,created_at) VALUES(?,?,?,?,?)').run(connector.id,request.params.userId,request.params.operationId,request.adminUser.id,Date.now());
         db.prepare('INSERT INTO connector_operation_bindings VALUES(?,?,?,?) ON CONFLICT(connector_id,user_id,operation_id) DO UPDATE SET manifest_hash=excluded.manifest_hash').run(connector.id,request.params.userId,request.params.operationId,fingerprint);
