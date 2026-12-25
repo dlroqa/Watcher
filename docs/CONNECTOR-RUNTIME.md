@@ -73,3 +73,5 @@ The manual MCP screen asks before discarding edited tool arguments or a result w
 Editing arguments or starting another call retains the previous completed result and its edited excerpt until a later call completes. The screen labels it as the previous result and keeps the original executed arguments available for review. A failed or stopped call does not replace it.
 
 Administrators can stop an in-progress MCP connection check. A stopped check retains any earlier tool names with a stale-results warning and discards late responses; credential changes clear the names and cancel an in-progress check. Cancellation cannot undo contact already made with the remote server.
+
+The administration screen shows the device time of the last successful connection check alongside its cached tool names. A stopped check retains that timestamp and warns that names may be stale; changing the credential clears the cached names and timestamp. This does not establish current service availability or tool behavior.
