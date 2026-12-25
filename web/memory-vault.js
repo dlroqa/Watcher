@@ -43,6 +43,16 @@ function deleteMemory(db,account,id,stamp,expected=null){return new Promise((res
   request.onsuccess=()=>{if(safeStamp(request.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}if(expected===null){store.delete([account,id]);return;}const current=store.get([account,id]);current.onsuccess=()=>{let actual;try{if(current.result)actual=JSON.stringify(packed(current.result));}catch{}if(actual!==expected){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}store.delete([account,id]);};};
   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
 });}
+// Delete only the exact ciphertext snapshots that were reviewed. All checks and
+// deletions share one transaction, so a changed record prevents every deletion.
+function deleteReviewedMemories(db,account,stamp,expected){return new Promise((resolve,reject)=>{
+  let reason='Memory deletion failed',remaining=expected.length;const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account);
+  vault.onsuccess=()=>{
+    if(safeStamp(vault.result)!==stamp){reason='Vault key changed; unlock again.';tx.abort();return;}
+    for(const item of expected){const request=store.get([account,item.id]);request.onsuccess=()=>{let current;try{if(request.result)current=JSON.stringify(packed(request.result));}catch{}if(current!==item.encrypted){reason='Memory changed or was deleted. Lock and unlock the vault to refresh.';tx.abort();return;}if(--remaining===0)for(const selected of expected)store.delete([account,selected.id]);};}
+  };
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error(reason));
+});}
 function commitRotation(db,account,stamp,records,metadata,replacements){return new Promise((resolve,reject)=>{
   let changed=false,count=0;const expected=new Map(records.map(record=>[record.id,JSON.stringify(packed(record))]));
   const tx=db.transaction(['vaults','records'],'readwrite'),store=tx.objectStore('records'),vault=tx.objectStore('vaults').get(account),range=IDBKeyRange.bound([account,''],[account,[]],false,true);
@@ -164,6 +174,22 @@ class MemoryVault{
     let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
     this.#assertKey(key,stamp);if(original!==expectedText)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
     await deleteMemory(this.#db,this.#account,id,stamp,JSON.stringify(packed(record)));this.#notify();
+  }
+  async deleteManyIfUnchanged(entries){
+    const key=this.#unlocked(),stamp=this.#stamp;
+    if(!Array.isArray(entries)||!entries.length||entries.length>MAX_BACKUP_RECORDS)throw new Error('Invalid memory selection');
+    const seen=new Set(),expected=[];
+    for(const entry of entries){
+      if(!entry||typeof entry!=='object'||Array.isArray(entry))throw new Error('Invalid memory selection');
+      const {id,value}=entry;identifier(id);if(id==='$verifier'||seen.has(id))throw new Error('Invalid memory selection');seen.add(id);
+      let text;try{text=JSON.stringify(value);}catch{throw new Error('Memory must be JSON serializable');}if(typeof text!=='string')throw new Error('Memory must be JSON serializable');
+      const record=await get(this.#db,'records',[this.#account,id]);this.#assertKey(key,stamp);
+      if(!record)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+      let original;try{original=JSON.stringify(JSON.parse(decoder.decode(await decrypt(key,this.#account,id,record))));}catch{throw new Error('Memory could not be decrypted');}
+      this.#assertKey(key,stamp);if(original!==text)throw new Error('Memory changed or was deleted. Lock and unlock the vault to refresh.');
+      expected.push({id,encrypted:JSON.stringify(packed(record))});
+    }
+    this.#assertKey(key,stamp);await deleteReviewedMemories(this.#db,this.#account,stamp,expected);this.#notify();
   }
   async delete(id){identifier(id);this.#unlocked();await deleteMemory(this.#db,this.#account,id,this.#stamp);this.#notify();}
   async changePassphrase(password){

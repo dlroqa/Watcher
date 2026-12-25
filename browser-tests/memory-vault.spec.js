@@ -387,3 +387,23 @@ test('vault version changes close the connection and lock the instance',async({p
   });
   expect(result).toEqual({notified:true,locked:true});
 });
+
+test('reviewed memory deletion is atomic against concurrent edits and preserves other accounts',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-bulk-delete-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-bulk-delete-test.js'),password='correct horse battery staple';
+    const first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password),other=await createMemoryVault('bob',password);
+    await first.putNewMany([{id:'one',value:{text:'first'}},{id:'two',value:{text:'second'}},{id:'keep',value:{text:'keep'}}]);await other.put('one',{text:'other account'});
+    const entries=[{id:'one',value:await first.get('one')},{id:'two',value:await first.get('two')}];
+    let release,started,calls=0;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),subtle=crypto.subtle,original=subtle.decrypt;
+    Object.defineProperty(subtle,'decrypt',{configurable:true,value:function(...args){calls++;if(calls===2){started();return gate.then(()=>original.apply(this,args));}return original.apply(this,args);}});
+    let conflict=false;try{const pending=first.deleteManyIfUnchanged(entries).then(()=>false,()=>true);await entered;await second.put('one',{text:'changed'});release();conflict=await pending;}finally{release();delete subtle.decrypt;}
+    const afterConflict=[await second.get('one'),await second.get('two')];
+    let duplicateRejected=false;try{await first.deleteManyIfUnchanged([{id:'two',value:entries[1].value},{id:'two',value:entries[1].value}]);}catch{duplicateRejected=true;}
+    await first.deleteManyIfUnchanged([{id:'one',value:afterConflict[0]},{id:'two',value:afterConflict[1]}]);
+    const afterSuccess=[await second.get('one'),await second.get('two'),await second.get('keep'),await other.get('one')];first.lock();second.lock();other.lock();
+    return {conflict,afterConflict,duplicateRejected,afterSuccess};
+  });
+  expect(result).toEqual({conflict:true,afterConflict:[{text:'changed'},{text:'second'}],duplicateRejected:true,afterSuccess:[null,null,{text:'keep'},{text:'other account'}]});
+});

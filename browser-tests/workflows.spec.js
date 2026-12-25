@@ -965,3 +965,13 @@ test('recall reveals directional controls and confirms adding original character
   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Add excerpt to draft'}).click();await expect(page.getByRole('heading',{name:'Recall from conversations'})).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Add excerpt to draft'}).click();await expect(page.getByLabel('Message',{exact:true})).toHaveValue(`Conversation excerpt from ${title} (user):\n${message}`);
 });
+
+test('reviewed comparison memories can be deleted together after confirmation',async({page})=>{
+  await login(page,'browseruser');await page.getByRole('button',{name:'Encrypted memories'}).click();
+  await page.getByLabel('Vault passphrase',{exact:true}).fill('reviewed delete passphrase');await page.getByLabel('Confirm passphrase for new vault').fill('reviewed delete passphrase');await page.getByRole('button',{name:'Create vault'}).click();
+  for(const text of ['First reviewed note','Second reviewed note','Keep this note']){await page.getByLabel('New memory').fill(text);await page.getByRole('button',{name:'Save memory'}).click();}
+  await page.getByRole('checkbox',{name:'Compare First reviewed note'}).check();await page.getByRole('checkbox',{name:'Compare Second reviewed note'}).check();await page.getByText('Compare memories (2/4)').click();
+  const remove=page.getByRole('button',{name:'Delete reviewed memories'});await expect(remove).toBeEnabled();
+  page.once('dialog',dialog=>dialog.dismiss());await remove.click();await expect(page.getByText('First reviewed note',{exact:true}).first()).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());await remove.click();await expect(page.getByText('2 memories deleted from this device.')).toBeVisible();await expect(page.getByText('First reviewed note',{exact:true})).toHaveCount(0);await expect(page.getByText('Second reviewed note',{exact:true})).toHaveCount(0);await expect(page.getByText('Keep this note',{exact:true})).toBeVisible();
+});
