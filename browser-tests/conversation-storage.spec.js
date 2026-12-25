@@ -58,3 +58,18 @@ test('legacy conversation storage upgrades and lists only the requested account'
   });
   expect(result).toEqual({version:2,indexed:true,alice:['Newer','Older'],aliceText:'private alice',bob:['Bob'],invalid:true});
 });
+
+test('a real blocked legacy upgrade aborts safely and succeeds on retry',async({page})=>{
+  const source=await readFile(new URL('../web/storage.js',import.meta.url),'utf8');await page.route('**/conversation-real-blocked-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const legacy=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local',1);request.onupgradeneeded=()=>request.result.createObjectStore('conversations',{keyPath:'id'});request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    await new Promise((resolve,reject)=>{const tx=legacy.transaction('conversations','readwrite');tx.objectStore('conversations').add({id:'old',userId:'alice',title:'Retained',updated:1,messages:[{role:'user',content:'preserved'}]});tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+    const {listChats}=await import('/conversation-real-blocked-test.js');
+    const blocked=await listChats('alice').then(()=>false,error=>/blocked/.test(error.message));legacy.close();
+    // This open is queued after the abandoned upgrade and observes its rollback.
+    const afterAbort=await new Promise((resolve,reject)=>{const request=indexedDB.open('watcher-local');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+    const versionAfterAbort=afterAbort.version,hadIndex=afterAbort.transaction('conversations').objectStore('conversations').indexNames.contains('byUserId');afterAbort.close();
+    const chats=await listChats('alice');return {blocked,versionAfterAbort,hadIndex,title:chats[0]?.title,text:chats[0]?.messages[0]?.content};
+  });
+  expect(result).toEqual({blocked:true,versionAfterAbort:1,hadIndex:false,title:'Retained',text:'preserved'});
+});

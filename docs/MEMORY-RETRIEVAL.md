@@ -96,3 +96,5 @@ Conversation Recall renders directional formatting controls in titles and excerp
 Conversation imports, plaintext memory document imports and encrypted memory backup restores reject malformed UTF-8 before parsing rather than silently replacing invalid bytes. Existing file-size limits and format checks continue to apply.
 
 Browser conversation storage version 2 adds an account index so list operations retrieve records for the requested account rather than loading every account’s conversations into the application list. Existing version 1 records are retained during the IndexedDB upgrade. An older Watcher build that opens version 1 cannot open the upgraded database; export conversations before upgrading if rollback is needed. This is not encryption or an isolation boundary against access to the browser profile or same-origin code. A blocked upgrade reports an error and can be retried after other tabs close.
+
+Browser regression coverage now exercises a real blocked version 1 to version 2 conversation-storage upgrade: once the old connection closes, the abandoned upgrade aborts, existing data remains at version 1, and a fresh operation can retry the upgrade.
