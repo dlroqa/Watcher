@@ -100,3 +100,5 @@ Browser conversation storage version 2 adds an account index so list operations 
 Browser regression coverage now exercises a real blocked version 1 to version 2 conversation-storage upgrade: once the old connection closes, the abandoned upgrade aborts, existing data remains at version 1, and a fresh operation can retry the upgrade.
 
 Incomplete-source and plaintext-import filters are independent and can be combined. Both apply to local browsing, keyword search and cached semantic reranking; changing them does not send another embedding request or alter the indexing selection. Missing warnings do not establish that a memory is complete or trustworthy.
+
+The optional local embedding smoke test includes a synthetic negation diagnostic with four paired permissions and prohibitions, eight labeled questions, and four questions whose requested detail is absent. It reports keyword and hybrid ranking, opposite-polarity top results, and no-answer suggestions without making those scores a release threshold. This small authored fixture cannot establish that retrieval understands negation or that a returned memory answers the question.
