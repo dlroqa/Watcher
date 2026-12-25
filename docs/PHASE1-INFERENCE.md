@@ -81,3 +81,5 @@ Model checks record an audit start and, when the gateway can write it, a matchin
 The administration screen shows the device time of its last successful model-list response, including when earlier pages remain after a transient failure. This local timestamp does not establish current availability or chat compatibility and resets when the provider configuration changes or the screen is left.
 
 Administrators can filter the currently discovered model IDs by registration status as well as text. This filter uses the screen’s latest registered-model list, updates after registration or removal, and makes no discovery request. While registration status is unavailable, status-filtered results are hidden; discovery and registration information are snapshots and may change in another session.
+
+The opt-in local-engine checks in [Actions run #780](https://github.com/dlroqa/Watcher/actions/runs/51798559431) passed on commit `c0b2eae` for pinned llama.cpp `server-b13004` and Ollama `0.40.21`, using the checksum-pinned SmolLM2 135M fixture. This is limited synthetic CI evidence, not a guarantee for other versions, models, deployments or later commits.
