@@ -1,0 +1,17 @@
+services:
+  watcher:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      WATCHER_SECRET_KEY: ${WATCHER_SECRET_KEY:?Set WATCHER_SECRET_KEY in your environment or .env file}
+    volumes:
+      - watcher_data:/app/data
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  watcher_data:

@@ -1,0 +1,3 @@
+{$WATCHER_DOMAIN} {
+    reverse_proxy watcher:3000
+}

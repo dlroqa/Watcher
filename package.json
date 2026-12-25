@@ -8,9 +8,22 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "build": "vite build",
+    "test:browser": "playwright test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "fastify": "^5.0.0"
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "argon2": "^0.45.2",
+    "fastify": "^5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "typescript": "^7.0.2"
   }
 }
