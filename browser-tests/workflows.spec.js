@@ -530,9 +530,10 @@ test('administrator creates an account through the interface',async({page},testI
   await page.unroute('**/api/admin/providers/*/discover',manyModels);
   await localCard.getByRole('button',{name:'Discover models'}).click();await expect(filter).toHaveValue('');await expect(localCard.getByText('The provider reports more models. Additional pages are unavailable here; add other models manually.')).toHaveCount(0);
   await expect(localCard.getByRole('button',{name:'Add discovered model fixture-local'})).toBeDisabled();
+  const registrationFilter=localCard.getByLabel(`Registration status for ${name}`);await expect(registrationFilter).toBeEnabled();await registrationFilter.selectOption('unregistered');await expect(localCard.getByRole('button',{name:'Add discovered model fixture-local'})).toHaveCount(0);
   const addDiscovered=localCard.getByRole('button',{name:'Add discovered model discovered-local'});
   await expect(addDiscovered).toBeEnabled();await addDiscovered.click();
-  await expect(page.getByText('Model added.')).toBeVisible();await expect(addDiscovered).toBeDisabled();
+  await expect(page.getByText('Model added.')).toBeVisible();await expect(addDiscovered).toHaveCount(0);await expect(registrationFilter).toBeEnabled();await registrationFilter.selectOption('registered');await expect(addDiscovered).toBeDisabled();await expect(localCard.getByRole('button',{name:'Add discovered model fixture-local'})).toBeDisabled();
   await expect(localCard.getByLabel(`Model discovery time for ${name}`)).toContainText('Current availability and chat compatibility are unverified.');
   const discovered=localCard.locator('.model-list > div').filter({has:page.getByText('discovered-local',{exact:true})});
   await expect(discovered.getByRole('button',{name:'Remove model discovered-local'})).toBeDisabled();
@@ -541,7 +542,7 @@ test('administrator creates an account through the interface',async({page},testI
   page.once('dialog',dialog=>dialog.dismiss());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
   await expect(discovered.getByText('discovered-local',{exact:true})).toBeVisible();
   page.once('dialog',dialog=>dialog.accept());await discovered.getByRole('button',{name:'Remove model discovered-local'}).click();
-  await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);await expect(addDiscovered).toBeEnabled();
+  await expect(page.getByText('Model removed.')).toBeVisible();await expect(discovered).toHaveCount(0);await expect(addDiscovered).toHaveCount(0);await expect(registrationFilter).toBeEnabled();await registrationFilter.selectOption('unregistered');await expect(addDiscovered).toBeEnabled();await registrationFilter.selectOption('all');
   await localCard.getByRole('button',{name:'Disable',exact:true}).click();
   page.once('dialog',dialog=>dialog.accept());await localCard.getByRole('button',{name:`Remove provider ${name}`}).click();
   await expect(page.getByRole('alert')).toContainText('Remove the provider’s models');
