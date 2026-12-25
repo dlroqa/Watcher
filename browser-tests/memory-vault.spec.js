@@ -272,8 +272,8 @@ test('writes committing after lock notify other instances and locked listings do
   await page.route('**/memory-vault-test-module.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
   const results=await page.evaluate(async()=>{
     const {createMemoryVault,unlockMemoryVault}=await import('/memory-vault-test-module.js'),password='correct horse battery staple',results=[];
-    for(const mode of ['put','replace','delete','deleteIfUnchanged']){
-      const vault=await createMemoryVault(mode,password);await vault.put('note',{text:'before'});
+    for(const mode of ['put','replace','delete','deleteIfUnchanged','deleteManyIfUnchanged']){
+      const vault=await createMemoryVault(mode,password);await vault.put('note',{text:'before'});if(mode==='deleteManyIfUnchanged')await vault.put('second',{text:'also before'});
       const other=await unlockMemoryVault(mode,password);let notified;const changed=new Promise(resolve=>{notified=resolve;});other.onChange(notified);
       const method=mode==='put'||mode==='replace'?'put':'delete',original=IDBObjectStore.prototype[method];let locked=false;
       IDBObjectStore.prototype[method]=function(...args){const request=original.apply(this,args);if(this.name==='records'&&!locked){locked=true;vault.lock();}return request;};
@@ -281,10 +281,11 @@ test('writes committing after lock notify other instances and locked listings do
         if(mode==='put')await vault.put('note',{text:'after'});
         else if(mode==='replace')await vault.replace('note',{text:'before'},{text:'after'});
         else if(mode==='delete')await vault.delete('note');
-        else await vault.deleteIfUnchanged('note',{text:'before'});
+        else if(mode==='deleteIfUnchanged')await vault.deleteIfUnchanged('note',{text:'before'});
+        else await vault.deleteManyIfUnchanged([{id:'note',value:{text:'before'}},{id:'second',value:{text:'also before'}}]);
       }finally{IDBObjectStore.prototype[method]=original;}
       const notifiedAfterCommit=await Promise.race([changed.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),2000))]);
-      const value=await other.get('note');other.lock();results.push({mode,locked,notifiedAfterCommit,value});
+      const value=await other.get('note'),second=mode==='deleteManyIfUnchanged'?await other.get('second'):undefined;other.lock();results.push({mode,locked,notifiedAfterCommit,value,...(mode==='deleteManyIfUnchanged'?{second}:{})});
     }
     const listing=await createMemoryVault('listing',password);await listing.put('one',{text:'private'});
     const pending=listing.listIds().then(()=>false,error=>/locked/.test(error.message));listing.lock();const listingRejected=await pending;
@@ -294,7 +295,8 @@ test('writes committing after lock notify other instances and locked listings do
     {mode:'put',locked:true,notifiedAfterCommit:true,value:{text:'after'}},
     {mode:'replace',locked:true,notifiedAfterCommit:true,value:{text:'after'}},
     {mode:'delete',locked:true,notifiedAfterCommit:true,value:null},
-    {mode:'deleteIfUnchanged',locked:true,notifiedAfterCommit:true,value:null}
+    {mode:'deleteIfUnchanged',locked:true,notifiedAfterCommit:true,value:null},
+    {mode:'deleteManyIfUnchanged',locked:true,notifiedAfterCommit:true,value:null,second:null}
   ],listingRejected:true});
 });
 
@@ -406,4 +408,21 @@ test('reviewed memory deletion is atomic against concurrent edits and preserves 
     return {conflict,afterConflict,duplicateRejected,afterSuccess};
   });
   expect(result).toEqual({conflict:true,afterConflict:[{text:'changed'},{text:'second'}],duplicateRejected:true,afterSuccess:[null,null,{text:'keep'},{text:'other account'}]});
+});
+
+test('reviewed deletion rejects a concurrent passphrase rotation without deleting any memory',async({page})=>{
+  const source=await readFile(new URL('../web/memory-vault.js',import.meta.url),'utf8');
+  await page.route('**/memory-delete-rotation-test.js',route=>route.fulfill({status:200,contentType:'text/javascript',body:source}));await page.goto('/');
+  const result=await page.evaluate(async()=>{
+    const {createMemoryVault,unlockMemoryVault}=await import('/memory-delete-rotation-test.js'),password='correct horse battery staple',next='another long vault passphrase';
+    const first=await createMemoryVault('alice',password),second=await unlockMemoryVault('alice',password);
+    await first.putNewMany([{id:'one',value:{text:'first'}},{id:'two',value:{text:'second'}}]);
+    const entries=[{id:'one',value:await first.get('one')},{id:'two',value:await first.get('two')}];
+    let release,started,calls=0;const gate=new Promise(resolve=>{release=resolve;}),entered=new Promise(resolve=>{started=resolve;}),subtle=crypto.subtle,original=subtle.decrypt;
+    Object.defineProperty(subtle,'decrypt',{configurable:true,value:function(...args){calls++;if(calls===2){delete subtle.decrypt;started();return gate.then(()=>original.apply(this,args));}return original.apply(this,args);}});
+    let rejected=false;try{const pending=first.deleteManyIfUnchanged(entries).then(()=>false,()=>true);await entered;await second.changePassphrase(next);release();rejected=await pending;}finally{release();delete subtle.decrypt;}
+    const records=[await second.get('one'),await second.get('two')];first.lock();second.lock();
+    const reopened=await unlockMemoryVault('alice',next),after=[await reopened.get('one'),await reopened.get('two')];reopened.lock();return {rejected,records,after};
+  });
+  expect(result).toEqual({rejected:true,records:[{text:'first'},{text:'second'}],after:[{text:'first'},{text:'second'}]});
 });

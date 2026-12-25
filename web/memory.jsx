@@ -60,10 +60,11 @@ export default function Memory({account,onBack,onUseMemory,initialMemory=null}){
     setText(combined);setFromConversation(false);setDraftIncomplete(selected.some(item=>item.value?.sourceIncomplete===true));setDraftImported(selected.some(item=>item.value?.sourceImported===true));setError('');setNotice('Review and edit the combined draft before saving. Original memories remain unchanged.');draftInput.current?.focus();
   }
   function deleteComparison(){
-    if(stale||!reviewComparison||!comparisonIds.length||editing)return;
+    if(running.current||staleRef.current||stale||!reviewComparison||!comparisonIds.length||editing)return;
     const selected=comparisonIds.map(id=>items.find(item=>item.id===id));
     if(selected.some(item=>!item)){setError('A selected memory is no longer available.');return;}
     if(!window.confirm(`Permanently delete ${selected.length} reviewed ${selected.length===1?'memory':'memories'} from this device? Existing backups are not changed.`))return;
+    if(running.current||staleRef.current)return;
     run(async()=>{await vault.current.deleteManyIfUnchanged(selected.map(item=>({id:item.id,value:item.value})));clearIndex();await refresh(vault.current);setNotice(`${selected.length} ${selected.length===1?'memory':'memories'} deleted from this device.`);});
   }
   function save(e){e.preventDefault();if(!text.trim())return;run(async()=>{await vault.current.putNewMany([{id:crypto.randomUUID(),value:{text:text.trim(),createdAt:Date.now(),...(draftIncomplete?{sourceIncomplete:true}:{}),...(draftImported?{sourceImported:true}:{})}}]);clearIndex();await refresh(vault.current);setText('');setFromConversation(false);setDraftIncomplete(false);setDraftImported(false);setNotice('Memory saved on this device.');});}
